@@ -126,10 +126,16 @@ begin
           updated_at = now()
       where id = target_streak;
 
-    select min(user_id), max(user_id) into pair_one, pair_two
+    select user_id into pair_one
       from public.friendship_streak_members
       where friendship_streak_members.streak_id = target_streak
-        and friendship_streak_members.status = 'accepted';
+        and friendship_streak_members.status = 'accepted'
+      order by user_id limit 1;
+    select user_id into pair_two
+      from public.friendship_streak_members
+      where friendship_streak_members.streak_id = target_streak
+        and friendship_streak_members.status = 'accepted'
+      order by user_id desc limit 1;
     if streak_row.current_days >= 7 then
       perform private.award_friendship_milestone(pair_one, pair_two, 'streak_7', target_streak);
     end if;

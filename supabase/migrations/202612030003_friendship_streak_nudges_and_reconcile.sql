@@ -89,7 +89,11 @@ begin
       and b.local_day = a.local_day
       and b.user_id <> a.user_id
     where a.streak_id = target_streak
-      and a.user_id = (select min(user_id) from public.friendship_streak_members where streak_id = target_streak and status = 'accepted')
+      and a.user_id = (
+        select user_id from public.friendship_streak_members
+        where streak_id = target_streak and status = 'accepted'
+        order by user_id limit 1
+      )
   ), latest as (
     select max(local_day) as latest_day from shared_days
   ), grouped as (
@@ -119,9 +123,14 @@ begin
         or last_completed_on is distinct from latest_shared_day);
 
     if latest_shared_day = streak_day then
-      select min(user_id), max(user_id) into first_friend, second_friend
+      select user_id into first_friend
       from public.friendship_streak_members
-      where streak_id = target_streak and status = 'accepted';
+      where streak_id = target_streak and status = 'accepted'
+      order by user_id limit 1;
+      select user_id into second_friend
+      from public.friendship_streak_members
+      where streak_id = target_streak and status = 'accepted'
+      order by user_id desc limit 1;
 
       insert into public.direct_conversations (participant_one, participant_two)
       values (first_friend, second_friend)

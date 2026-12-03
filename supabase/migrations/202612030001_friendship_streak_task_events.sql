@@ -62,10 +62,14 @@ begin
     );
 
     if coalesce(streak_checkin.shared_completed, false) then
-      select min(user_id), max(user_id)
-        into first_friend, second_friend
+      select user_id into first_friend
       from public.friendship_streak_members
-      where streak_id = active_streak.id and status = 'accepted';
+      where streak_id = active_streak.id and status = 'accepted'
+      order by user_id limit 1;
+      select user_id into second_friend
+      from public.friendship_streak_members
+      where streak_id = active_streak.id and status = 'accepted'
+      order by user_id desc limit 1;
 
       if first_friend is null or second_friend is null then
         continue;

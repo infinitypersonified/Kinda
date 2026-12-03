@@ -3570,7 +3570,7 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
 
     if (method === "GET" && pathname === "/friendship-streaks") {
       const { data: memberships, error: membershipError } = await db.from("friendship_streak_members")
-        .select("streak_id,status").eq("user_id", userId);
+        .select("streak_id,status").eq("user_id", userId).in("status", ["invited", "accepted"]);
       if (membershipError) throw membershipError;
       const ids = (memberships || []).map((row) => row.streak_id);
       if (!ids.length) return response(200, []);
@@ -3619,13 +3619,32 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
       const friendId = String(body.friendId || "");
       if (!friendId || !(await acceptedFriend(friendId))) fail("Choose an accepted friend.", 403);
       const [one, two] = [userId, friendId].sort();
-      const { data: existing } = await db.from("friendship_streak_members").select("streak_id")
+      const { data: existing, error: existingError } = await db.from("friendship_streak_members").select("streak_id")
         .eq("user_id", userId).in("status", ["invited", "accepted"]);
+      if (existingError) throw existingError;
       const existingIds = (existing || []).map((row) => row.streak_id);
       if (existingIds.length) {
-        const { data: activePair } = await db.from("friendship_streaks").select("id")
-          .in("id", existingIds).eq("status", "active").limit(1).maybeSingle();
-        if (activePair) fail("You already have an active friendship streak.");
+        const { data: existingStreaks, error: streaksError } = await db.from("friendship_streaks")
+          .select("id,status").in("id", existingIds).in("status", ["pending", "active", "paused"]);
+        if (streaksError) throw streaksError;
+        const existingStreakIds = (existingStreaks || []).map((streak) => streak.id);
+        if (existingStreakIds.length) {
+          const { data: pairMembers, error: pairMembersError } = await db.from("friendship_streak_members")
+            .select("streak_id,user_id").in("streak_id", existingStreakIds).eq("user_id", friendId);
+          if (pairMembersError) throw pairMembersError;
+          const existingWithFriend = existingStreaks?.find((streak) =>
+            pairMembers?.some((member) => member.streak_id === streak.id),
+          );
+          if (existingWithFriend?.status === "active") {
+            fail("You already have an active streak with this friend.");
+          }
+          if (existingWithFriend?.status === "pending") {
+            fail("A streak invitation with this friend is already waiting for a response.");
+          }
+          if (existingWithFriend?.status === "paused") {
+            fail("You already have a paused streak with this friend. Resume it from Shared progress.");
+          }
+        }
       }
       const { data: streak, error } = await db.from("friendship_streaks").insert({
         created_by: userId,
@@ -3648,6 +3667,25 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
       const action = String(body.action || "");
       if (action === "accept" && membership.status === "accepted") {
         return response(200, { ok: true, status: "accepted" });
+      }
+      if (action === "decline" && membership.status === "invited") {
+        const { error: declineError } = await db.from("friendship_streak_members")
+          .update({ status: "declined" })
+          .eq("streak_id", friendshipStreakRoute[1]).eq("user_id", userId);
+        if (declineError) throw declineError;
+        const { error: endError } = await db.from("friendship_streaks")
+          .update({ status: "ended", ended_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+          .eq("id", friendshipStreakRoute[1]).eq("status", "pending");
+        if (endError) throw endError;
+        return response(200, { ok: true, status: "declined" });
+      }
+      if (action === "cancel" && membership.status === "accepted") {
+        const { data: cancelledStreak, error: cancelError } = await db.from("friendship_streaks")
+          .delete().eq("id", friendshipStreakRoute[1]).eq("status", "pending")
+          .select("id").maybeSingle();
+        if (cancelError) throw cancelError;
+        if (!cancelledStreak) fail("This streak invitation is no longer waiting for a response.");
+        return response(200, { ok: true, status: "cancelled" });
       }
       if (action === "accept" && membership.status === "invited") {
         const { error: acceptError } = await db.from("friendship_streak_members").update({ status: "accepted", joined_at: new Date().toISOString() })

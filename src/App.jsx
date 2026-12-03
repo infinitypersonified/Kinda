@@ -6584,6 +6584,7 @@ function FriendsPage({
   const [streaks, setStreaks] = useState([]);
   const [sharedGoals, setSharedGoals] = useState([]);
   const [streakForm, setStreakForm] = useState({ friendId: "", purpose: "General accountability" });
+  const [streakFriendSearch, setStreakFriendSearch] = useState("");
   const [goalForm, setGoalForm] = useState({ title: "", targetValue: "7", unit: "check-ins", friendIds: [] });
   const [socialBusy, setSocialBusy] = useState(false);
   const [nudgeBusyId, setNudgeBusyId] = useState(null);
@@ -6621,6 +6622,7 @@ function FriendsPage({
     try {
       await requestApi("/friendship-streaks", { method: "POST", body: JSON.stringify({ ...streakForm, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }) });
       setStreakForm({ friendId: "", purpose: "General accountability" });
+      setStreakFriendSearch("");
       await loadSharedGrowth();
       onNotify?.("Friendship streak invitation sent.");
     } catch (error) { onNotify?.(error.message || "Could not start the friendship streak."); }
@@ -6698,6 +6700,10 @@ function FriendsPage({
     const needle = friendFilter.trim().toLocaleLowerCase();
     return !needle || `${friend.name || ""} ${friend.username || ""}`.toLocaleLowerCase().includes(needle);
   });
+  const visibleStreakFriends = friends.filter((friend) => {
+    const search = streakFriendSearch.trim().toLowerCase().replace(/^@/, "");
+    return !search || `${friend.name || ""} ${friend.username || ""}`.toLowerCase().includes(search);
+  });
 
   return (
     <div className="page-content friends-hub">
@@ -6732,33 +6738,47 @@ function FriendsPage({
                       ? `You haven't checked in today · ${friendName} has`
                       : "Neither of you has checked in today";
                 const streakStatus = streak.status === "active"
-                  ? todayProgress
+                  ? "Active"
                   : needsMyAcceptance
-                    ? `${friendName} invited you`
+                    ? "Streak invitation"
                     : waitingForFriend
-                      ? `Awaiting ${friendName}'s response`
+                      ? "Waiting for response"
                       : streak.status === "paused"
-                        ? "Streak paused"
+                        ? "Paused"
                         : streak.status === "ended"
-                          ? "Streak ended"
+                          ? "Ended"
                           : "Invitation pending";
-                return <article className="growth-item friendship-streak-item" key={streak.id}>
-                  <div className="friendship-streak-copy">
-                    <b>Streak with {friendName}</b>
-                    <small>{streak.purpose} · {streakStatus}</small>
-                  </div>
-                  <div className="growth-actions">
-                    {needsMyAcceptance ? <button className="button button-secondary small-button" disabled={socialBusy} onClick={() => updateStreak(streak, "accept")}>Accept invite</button> : waitingForFriend ? <span className="people-request-status">Awaiting response</span> : streak.status === "active" ? <>
+                return <article className="friend-hub-row friendship-streak-item" key={streak.id}>
+                  <Avatar name={friendName} avatar={friendMember?.profile?.avatar} />
+                  <span className="friendship-streak-copy">
+                    <b>{friendName}</b>
+                    <small>{streak.purpose}</small>
+                    <span className={`friendship-status-pill status-${streak.status}`}>{streakStatus}</span>
+                    {streak.status === "active" && <small className="friendship-today-progress">{todayProgress}</small>}
+                  </span>
+                  <div className="friend-request-actions friendship-streak-actions">
+                    {needsMyAcceptance ? <>
+                      <button className="button button-primary small-button" disabled={socialBusy} onClick={() => updateStreak(streak, "accept")}>Accept</button>
+                      <button className="text-link" disabled={socialBusy} onClick={() => updateStreak(streak, "decline")}>Decline</button>
+                    </> : waitingForFriend ? <button className="text-link" disabled={socialBusy} onClick={() => updateStreak(streak, "cancel")}>Cancel</button> : streak.status === "active" ? <>
                       <span className="friend-streak-current"><Flame size={15} aria-hidden="true" />{streak.current_days || 0} days</span>
                       {mine && !otherCheckedIn && (streak.nudgeSentToday
                         ? <span className="people-request-status">Nudge sent</span>
                         : <button className="button button-secondary small-button" disabled={nudgeBusyId === streak.id} onClick={() => nudgeStreak(streak, friendName)}><Send size={13} /> {nudgeBusyId === streak.id ? "Sending..." : "Nudge"}</button>)}
                       <button className="text-link" disabled={socialBusy} onClick={() => updateStreak(streak, "pause")}>Pause</button>
-                    </> : null}
+                    </> : streak.status === "paused" ? <button className="button button-secondary small-button" disabled={socialBusy} onClick={() => updateStreak(streak, "resume")}>Resume</button> : null}
                   </div>
                 </article>;
               }) : <p className="quiet-empty">No shared streaks yet.</p>}
-              {friends.length > 0 && <details className="growth-start"><summary>Start a friendship streak</summary><p className="growth-rule-note">Any completed task counts as your daily check-in.</p><form className="inline-growth-form" onSubmit={createStreak}><FriendSelect friends={friends} value={streakForm.friendId} onChange={(friendId) => setStreakForm((current) => ({ ...current, friendId }))} label="Choose a friend for this streak" /><button className="button button-secondary small-button" disabled={!streakForm.friendId || socialBusy}>Invite</button></form></details>}
+              {friends.length > 0 && <details className="growth-start friendship-streak-start"><summary>Start a friendship streak</summary><p className="growth-rule-note">Search for a friend, select them, then send the invite. Any completed task counts as a daily check-in.</p><form onSubmit={createStreak}>
+                <label className="people-search streak-friend-search"><Search size={17} aria-hidden="true" /><input type="search" value={streakFriendSearch} onChange={(event) => setStreakFriendSearch(event.target.value)} placeholder="Search your friends" aria-label="Search friends to start a streak" /></label>
+                <div className="streak-friend-options">
+                  {visibleStreakFriends.length ? visibleStreakFriends.map((friend, index) => <button className={`streak-friend-option${streakForm.friendId === friend.id ? " selected" : ""}`} type="button" aria-pressed={streakForm.friendId === friend.id} key={friend.id} onClick={() => setStreakForm((current) => ({ ...current, friendId: friend.id }))}>
+                    <Avatar name={friend.name} index={index} avatar={friend.avatar} /><span><b>{friend.name}</b><small>{friend.username ? `@${friend.username}` : "Friend"}</small></span>{streakForm.friendId === friend.id && <span className="streak-friend-selected">Selected</span>}
+                  </button>) : <p className="quiet-empty">No friends match that search.</p>}
+                </div>
+                <button className="button button-secondary small-button streak-send-invite" disabled={!streakForm.friendId || socialBusy}>{socialBusy ? "Sending…" : "Send streak invite"}</button>
+              </form></details>}
             </div>
             <div>
               <h3>Shared goals</h3>
