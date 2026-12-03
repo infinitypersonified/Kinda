@@ -158,6 +158,21 @@ const tablesForPath = (path, userId, options = {}) => {
     if (userId) add(["nudges", `to_user_id=eq.${userId}`]);
     return tables;
   }
+  if (path === "/inbox") {
+    if (userId) {
+      add(["direct_conversations", `participant_one=eq.${userId}`]);
+      add(["direct_conversations", `participant_two=eq.${userId}`]);
+      add(["direct_conversation_reads", `user_id=eq.${userId}`]);
+    }
+    return tables;
+  }
+  if (path === "/friend-requests") {
+    if (userId) {
+      add(["friend_requests", `to_user_id=eq.${userId}`]);
+      add(["friend_requests", `from_user_id=eq.${userId}`]);
+    }
+    return tables;
+  }
   if (path === "/streak") {
     add(filtered("tasks", "user_id", [userId]));
     return tables;
@@ -198,11 +213,11 @@ export function createSupabaseLive(client, api) {
     let fallbackTimer = null;
     let channel = null;
     const pathname = new URL(path, window.location.origin).pathname;
-    const shouldPoll = pathname === "/tasks" || pathname === "/groups" ||
+    const shouldPoll = ["/tasks", "/groups", "/inbox", "/friend-requests"].includes(pathname) ||
       /^\/groups\/[^/]+\/goals$/.test(pathname);
     // Chat and typing should feel instant. Everything else waits a moment so a
     // burst of changes causes one reload instead of many.
-    const delay = /\/(messages|typing)$/.test(pathname) ? 100 : 1500;
+    const delay = /\/(messages|typing)$/.test(pathname) || pathname === "/inbox" || pathname === "/friend-requests" ? 100 : 1500;
     const refresh = () => {
       if (stopped) return;
       if (inFlight) {

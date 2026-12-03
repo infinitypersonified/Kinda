@@ -1499,6 +1499,8 @@ function WorkspaceApp({ authClient, client }) {
   const removeTask = useStableCallback((task) => deleteTask(task));
   const moveTomorrow = useStableCallback((task) => setMoveTomorrowTarget(task));
   const [friends, setFriends] = useState([]);
+  const [directUnreadCount, setDirectUnreadCount] = useState(0);
+  const [incomingFriendRequestCount, setIncomingFriendRequestCount] = useState(0);
   const [groups, setGroups] = useState([]);
   const [activeGroup, setActiveGroup] = useState(null);
   const [messagesByGroup, setMessagesByGroup] = useState({});
@@ -2068,6 +2070,8 @@ function WorkspaceApp({ authClient, client }) {
           memberIds: groupMemberIds ? groupMemberIds.split(",") : [],
         },
       ),
+      live("/inbox", (rows) => setDirectUnreadCount((rows || []).filter((row) => row.unread).length), onError),
+      live("/friend-requests", (rows) => setIncomingFriendRequestCount((rows || []).filter((row) => row.direction === "received").length), onError),
       live("/nudges", setNudges, onError),
       live(
         `/streak?tz=${new Date().getTimezoneOffset()}`,
@@ -2416,13 +2420,14 @@ function WorkspaceApp({ authClient, client }) {
     };
   }, [user, page, friendSearch]);
 
-  const badges = {
-    chat: Object.entries(incoming.chat).reduce(
+  const unreadCircleMessages = Object.entries(incoming.chat).reduce(
       (total, [id, times]) =>
         total +
         times.filter((time) => time > (seen.chat[id] ?? "\uffff")).length,
       0,
-    ),
+    );
+  const badges = {
+    chat: unreadCircleMessages,
     activity:
       (seen.activity === null || !user
         ? 0
@@ -2431,16 +2436,16 @@ function WorkspaceApp({ authClient, client }) {
               item.actorId !== user.id && item.createdAt > seen.activity,
           ).length) + nudges.filter((item) => !item.seen).length,
     circles:
-      seen.shared === null
-        ? 0
-        : incoming.shared.filter((key) => !seen.shared.includes(key)).length,
+      unreadCircleMessages + (seen.shared === null ? 0 : incoming.shared.filter((key) => !seen.shared.includes(key)).length),
+    friends: incomingFriendRequestCount,
+    inbox: directUnreadCount,
     // Only what is still open for today. Counting every overdue task ever made
     // inflated this number with old and repeating tasks.
     tasks: tasks.filter(
       (task) => !task.done && taskDay(task) === localDate(),
     ).length,
   };
-  const totalBadges = badges.chat + badges.activity + badges.circles;
+  const totalBadges = badges.inbox + badges.friends + badges.activity + badges.circles;
   const doneTasks = tasks.filter((task) => task.done);
   const openTasks = tasks.filter((task) => !task.done);
   const todayKey = localDate();
@@ -6326,8 +6331,10 @@ function InboxPage({ api, client, friends = [], user, onNotify, circleChat, init
   const [mode, setMode] = useState(initialMode);
   const [inboxSearch, setInboxSearch] = useState("");
   const channelRef = useRef(null);
+  const composerRef = useRef(null);
   const typingTimerRef = useRef(null);
   const messageLoadRef = useRef(0);
+  const messageCacheRef = useRef(new Map());
   const optimisticConversationIdsRef = useRef(new Set());
 
   const loadFriendStreaks = useCallback(async () => {
@@ -6361,11 +6368,13 @@ function InboxPage({ api, client, friends = [], user, onNotify, circleChat, init
   const loadMessages = useCallback(async (conversationId) => {
     if (!conversationId) return;
     const requestId = ++messageLoadRef.current;
-    setMessagesLoading(true);
+    if (!messageCacheRef.current.has(conversationId)) setMessagesLoading(true);
     try {
       const rows = await api(`/conversations/${conversationId}/messages`, { cache: "no-store" });
       if (requestId !== messageLoadRef.current) return;
-      setMessages(Array.isArray(rows) ? rows : []);
+      const normalized = Array.isArray(rows) ? rows : [];
+      messageCacheRef.current.set(conversationId, normalized);
+      setMessages(normalized);
       api(`/conversations/${conversationId}/read`, { method: "POST", body: "{}" }).catch(() => {});
       setConversations((current) => current.map((item) => item.id === conversationId ? { ...item, unread: false } : item));
     } finally {
@@ -6388,7 +6397,6 @@ function InboxPage({ api, client, friends = [], user, onNotify, circleChat, init
 
   useEffect(() => {
     if (!activeId) { messageLoadRef.current += 1; setMessages([]); setMessagesLoading(false); return; }
-    setMessages([]);
     loadMessages(activeId).catch((error) => onNotify?.(error.message || "Could not load this conversation."));
   }, [activeId, loadMessages]);
 
@@ -6440,6 +6448,45 @@ function InboxPage({ api, client, friends = [], user, onNotify, circleChat, init
     }, 1800);
   }
 
+  function insertDirectEmoji(emoji) {
+    const input = composerRef.current;
+    const start = input?.selectionStart ?? value.length;
+    const end = input?.selectionEnd ?? value.length;
+    setValue(value.slice(0, start) + emoji + value.slice(end));
+    window.requestAnimationFrame(() => {
+      input?.focus();
+      input?.setSelectionRange(start + emoji.length, start + emoji.length);
+    });
+  }
+
+  function openConversation(conversation) {
+    if (!conversation?.id) return;
+    const cached = messageCacheRef.current.get(conversation.id);
+    if (cached) {
+      setMessages(cached);
+      setMessagesLoading(false);
+    } else if (conversation.lastMessage) {
+      const lastMessage = conversation.lastMessage;
+      setMessages([{
+        id: `preview-${conversation.id}`,
+        conversationId: conversation.id,
+        senderId: lastMessage.senderId,
+        senderName: lastMessage.senderId === user?.id ? "You" : conversation.person?.name || "Friend",
+        senderAvatar: lastMessage.senderId === user?.id ? user?.avatar || "" : conversation.person?.avatar || "",
+        content: lastMessage.content,
+        createdAt: lastMessage.createdAt,
+        type: lastMessage.type || "user",
+        reactions: [],
+        preview: true,
+      }]);
+      setMessagesLoading(true);
+    } else {
+      setMessages([]);
+      setMessagesLoading(true);
+    }
+    setActiveId(conversation.id);
+  }
+
   async function startConversation(friend) {
     try {
       const conversation = await api("/conversations", {
@@ -6447,11 +6494,13 @@ function InboxPage({ api, client, friends = [], user, onNotify, circleChat, init
         body: JSON.stringify({ friendId: friend.id }),
       });
       optimisticConversationIdsRef.current.add(conversation.id);
+      const existingConversation = conversations.find((item) => item.id === conversation.id);
+      const row = { ...conversation, person: friend, lastMessage: existingConversation?.lastMessage || null, unread: false, optimistic: true };
       setConversations((current) => [
-        { ...conversation, person: friend, lastMessage: null, unread: false, optimistic: true },
+        row,
         ...current.filter((item) => item.id !== conversation.id),
       ]);
-      setActiveId(conversation.id);
+      openConversation(row);
       loadInbox().catch(() => {});
     } catch (error) { onNotify?.(error.message || "Could not start this conversation."); }
   }
@@ -6477,6 +6526,10 @@ function InboxPage({ api, client, friends = [], user, onNotify, circleChat, init
       pending: true,
     };
     setMessages((current) => [...current, optimisticMessage]);
+    messageCacheRef.current.set(conversationId, [
+      ...(messageCacheRef.current.get(conversationId) || messages),
+      optimisticMessage,
+    ]);
     setValue("");
     setSending(true);
     try {
@@ -6484,6 +6537,9 @@ function InboxPage({ api, client, friends = [], user, onNotify, circleChat, init
         method: "POST",
         body: JSON.stringify({ content }),
       });
+      messageCacheRef.current.set(conversationId,
+        (messageCacheRef.current.get(conversationId) || []).map((item) => item.id === optimisticId ? message : item),
+      );
       setMessages((current) => current.map((item) => item.id === optimisticId ? message : item));
       setConversations((current) => {
         const conversation = current.find((item) => item.id === conversationId);
@@ -6496,6 +6552,9 @@ function InboxPage({ api, client, friends = [], user, onNotify, circleChat, init
         return [updated, ...current.filter((item) => item.id !== conversationId)];
       });
     } catch (error) {
+      messageCacheRef.current.set(conversationId,
+        (messageCacheRef.current.get(conversationId) || []).filter((item) => item.id !== optimisticId),
+      );
       setMessages((current) => current.filter((item) => item.id !== optimisticId));
       setValue((current) => current || content);
       onNotify?.(error.message || "Could not send the message.");
@@ -6545,7 +6604,7 @@ function InboxPage({ api, client, friends = [], user, onNotify, circleChat, init
           <label className="inbox-search"><Search size={16} aria-hidden="true" /><input type="search" value={inboxSearch} onChange={(event) => setInboxSearch(event.target.value)} placeholder="Search messages or people" aria-label="Search messages or people" /></label>
           {loading ? <p className="quiet-empty">Loading conversations…</p> : visibleConversations.length ? visibleConversations.map((conversation) => {
             const streak = streakWith(conversation.person.id);
-            return <button className={`inbox-conversation ${activeId === conversation.id ? "selected" : ""}`} key={conversation.id} onClick={() => setActiveId(conversation.id)}>
+            return <button className={`inbox-conversation ${activeId === conversation.id ? "selected" : ""}`} key={conversation.id} onClick={() => openConversation(conversation)}>
               <Avatar name={conversation.person.name} avatar={conversation.person.avatar} />
               <span><b>{conversation.person.name}</b><small>{conversation.lastMessage?.type === "streak" ? "You both kept a streak 🔥" : conversation.lastMessage?.content || "Start a conversation"}</small></span>
               {streak && <span className="inbox-streak-pill" aria-label={`${streak.current_days || 0} day friendship streak`}><Flame size={14} aria-hidden="true" />{streak.current_days || 0}</span>}
@@ -6558,10 +6617,11 @@ function InboxPage({ api, client, friends = [], user, onNotify, circleChat, init
           {active ? <>
             <header className="inbox-conversation-head"><button className="mobile-inbox-back" type="button" onClick={() => setActiveId("")} aria-label="Back to conversations"><ArrowLeft size={18} /></button><Avatar name={active.person.name} avatar={active.person.avatar} large /><div><h2>{active.person.name}</h2><p>{active.person.username ? `@${active.person.username}` : "Friend"}</p></div>{streakWith(active.person.id) && <span className="inbox-streak-pill inbox-streak-pill-header" aria-label={`${streakWith(active.person.id).current_days || 0} day friendship streak`}><Flame size={16} aria-hidden="true" />{streakWith(active.person.id).current_days || 0}<small>day streak</small></span>}</header>
             <div className="inbox-messages" aria-live="polite">
-              {messagesLoading ? <div className="inbox-empty conversation-empty"><MessageCircle size={20} /><p>Opening conversation…</p></div> : messages.length ? messages.map((message) => message.type === "streak" ? <article className="inbox-streak-event" key={message.id}><div className="inbox-streak-celebration"><span className="inbox-streak-flame"><Flame size={20} fill="currentColor" /></span><p>{message.content}</p></div><time>{dateTime(message.createdAt)}</time></article> : <article className={`inbox-message ${message.senderId === user?.id ? "mine" : ""}`} key={message.id}><p>{message.content}</p><div className="inbox-message-reactions">{["❤️", "🔥", "👏", "🎉", "💪"].map((emoji) => { const count = (message.reactions || []).filter((reaction) => reaction.emoji === emoji).length; const mine = (message.reactions || []).some((reaction) => reaction.user_id === user?.id && reaction.emoji === emoji); return count || mine ? <button className={mine ? "active" : ""} key={emoji} onClick={() => toggleReaction(message, emoji)}>{emoji}{count > 1 ? ` ${count}` : ""}</button> : null; })}<button className="add-reaction" aria-label="Add reaction" onClick={() => toggleReaction(message, "❤️")}>+</button></div><time>{message.pending ? "Sending…" : dateTime(message.createdAt)}{message.edited ? " · edited" : ""}</time></article>) : <div className="inbox-empty conversation-empty"><h3>Say hello</h3><p>A thoughtful check-in is a good place to start.</p></div>}
+              {messagesLoading && !messages.length ? <div className="inbox-empty conversation-empty"><MessageCircle size={20} /><p>Opening conversation…</p></div> : messages.length ? messages.map((message) => message.type === "streak" ? <article className="inbox-streak-event" key={message.id}><div className="inbox-streak-celebration"><span className="inbox-streak-flame"><Flame size={20} fill="currentColor" /></span><p>{message.content}</p></div><time>{dateTime(message.createdAt)}</time></article> : <article className={`inbox-message ${message.senderId === user?.id ? "mine" : ""}`} key={message.id}><p>{message.content}</p><div className="inbox-message-reactions">{["❤️", "🔥", "👏", "🎉", "💪"].map((emoji) => { const count = (message.reactions || []).filter((reaction) => reaction.emoji === emoji).length; const mine = (message.reactions || []).some((reaction) => reaction.user_id === user?.id && reaction.emoji === emoji); return count || mine ? <button className={mine ? "active" : ""} key={emoji} onClick={() => toggleReaction(message, emoji)}>{emoji}{count > 1 ? ` ${count}` : ""}</button> : null; })}<button className="add-reaction" aria-label="Add reaction" onClick={() => toggleReaction(message, "❤️")}>+</button></div><time>{message.pending ? "Sending…" : dateTime(message.createdAt)}{message.edited ? " · edited" : ""}</time></article>) : <div className="inbox-empty conversation-empty"><h3>Say hello</h3><p>A thoughtful check-in is a good place to start.</p></div>}
+              {messagesLoading && messages.length > 0 && <p className="inbox-history-loading" aria-live="polite">Loading the conversation…</p>}
             </div>
             {typingNames.length > 0 && <p className="inbox-typing" aria-live="polite">{typingNames.join(", ")} {typingNames.length === 1 ? "is" : "are"} typing…</p>}
-            <form className="inbox-composer" onSubmit={sendMessage}><input value={value} onChange={handleComposerChange} placeholder={`Message ${active.person.name}`} maxLength={2000} aria-label={`Message ${active.person.name}`} /><button className="button button-primary" aria-label="Send message" title="Send message" disabled={!value.trim() || sending} type="submit"><Send size={15} /><span>Send</span></button></form>
+            <form className="inbox-composer" onSubmit={sendMessage}><EmojiPicker onPick={insertDirectEmoji} /><input ref={composerRef} value={value} onChange={handleComposerChange} placeholder={`Message ${active.person.name}`} maxLength={2000} aria-label={`Message ${active.person.name}`} /><button className="button button-primary" aria-label="Send message" title="Send message" disabled={!value.trim() || sending} type="submit"><Send size={15} /><span>Send</span></button></form>
           </> : <div className="inbox-empty conversation-empty"><MessageCircle size={24} /><h3>Your private inbox</h3><p>Select a conversation or start one with a friend.</p></div>}
         </section>
       </div>

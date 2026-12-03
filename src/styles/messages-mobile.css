@@ -213,6 +213,13 @@
   color: var(--muted);
 }
 
+.inbox-page .inbox-history-loading {
+  align-self: center;
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .inbox-page .inbox-message-reactions button {
   border-color: var(--border);
   background: var(--surface);
@@ -228,6 +235,29 @@
 .inbox-page .inbox-message-reactions button:focus-visible {
   outline: 2px solid var(--accent-deep);
   outline-offset: 2px;
+}
+
+/* Unicode emoji fall back to each device's bundled emoji font. */
+.emoji-picker,
+.inbox-message p,
+.message-bubble p {
+  font-family: "DM Sans", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Android Emoji", sans-serif;
+}
+
+.inbox-page .inbox-composer .emoji-toggle {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  color: var(--muted);
+}
+
+.inbox-page .inbox-composer .emoji-toggle:hover {
+  background: var(--tint);
+  color: var(--accent-deep);
 }
 
 /* iOS Safari zooms the page when a focused form control uses text below 16px. */

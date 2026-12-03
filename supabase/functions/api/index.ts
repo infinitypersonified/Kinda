@@ -3381,17 +3381,34 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
         .or(`participant_one.eq.${userId},participant_two.eq.${userId}`)
         .order("last_message_at", { ascending: false, nullsFirst: false });
       if (error) throw error;
-      const rows = await Promise.all((conversations || []).map(async (conversation) => {
-        const otherId = conversation.participant_one === userId
-          ? conversation.participant_two
-          : conversation.participant_one;
-        const [{ data: profile }, { data: message }, { data: read }] = await Promise.all([
-          db.from("profiles").select("id,name,username,avatar").eq("id", otherId).maybeSingle(),
+      const conversationRows = conversations || [];
+      const conversationIds = conversationRows.map((conversation) => conversation.id);
+      const otherIds = [...new Set(conversationRows.map((conversation) =>
+        conversation.participant_one === userId ? conversation.participant_two : conversation.participant_one
+      ))];
+      const [profilesResult, readsResult, messageResults] = await Promise.all([
+        otherIds.length
+          ? db.from("profiles").select("id,name,username,avatar").in("id", otherIds)
+          : Promise.resolve({ data: [], error: null }),
+        conversationIds.length
+          ? db.from("direct_conversation_reads").select("conversation_id,read_at")
+            .eq("user_id", userId).in("conversation_id", conversationIds)
+          : Promise.resolve({ data: [], error: null }),
+        Promise.all(conversationRows.map((conversation) =>
           db.from("direct_messages").select("content,sender_id,created_at,deleted_at,message_type,streak_id")
-            .eq("conversation_id", conversation.id).order("created_at", { ascending: false }).limit(1).maybeSingle(),
-          db.from("direct_conversation_reads").select("read_at")
-            .eq("conversation_id", conversation.id).eq("user_id", userId).maybeSingle(),
-        ]);
+            .eq("conversation_id", conversation.id).order("created_at", { ascending: false }).limit(1).maybeSingle()
+        )),
+      ]);
+      if (profilesResult.error) throw profilesResult.error;
+      if (readsResult.error) throw readsResult.error;
+      for (const messageResult of messageResults) if (messageResult.error) throw messageResult.error;
+      const profilesById = new Map((profilesResult.data || []).map((profile) => [profile.id, profile]));
+      const readsByConversation = new Map((readsResult.data || []).map((read) => [read.conversation_id, read]));
+      const rows = conversationRows.map((conversation, index) => {
+        const otherId = conversation.participant_one === userId ? conversation.participant_two : conversation.participant_one;
+        const profile = profilesById.get(otherId);
+        const message = messageResults[index].data;
+        const read = readsByConversation.get(conversation.id);
         return {
           id: conversation.id,
           createdAt: conversation.created_at,
@@ -3408,7 +3425,7 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
           } : null,
           person: profile || { id: otherId, name: "Kinda member", username: "", avatar: "" },
         };
-      }));
+      });
       return response(200, rows);
     }
 
@@ -3427,19 +3444,42 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
     }
 
     if (method === "GET" && directMessagesRoute) {
-      const conversation = await directMember(directMessagesRoute[1]);
-      const { data: messages, error } = await db.from("direct_messages")
+      const conversationId = directMessagesRoute[1];
+      // Read the conversation row and message page together. The result remains
+      // private until membership and friendship are verified below.
+      const [conversationResult, messagesResult] = await Promise.all([
+        db.from("direct_conversations")
+          .select("id,participant_one,participant_two")
+          .eq("id", conversationId).maybeSingle(),
+        db.from("direct_messages")
         .select("id,conversation_id,sender_id,content,reply_to,edited_at,deleted_at,created_at,message_type,streak_id")
-        .eq("conversation_id", conversation.id).order("created_at", { ascending: true }).limit(100);
-      if (error) throw error;
-      const senderIds = [...new Set((messages || []).map((message) => message.sender_id))];
-      const { data: profiles, error: profileError } = senderIds.length
-        ? await db.from("profiles").select("id,name,avatar").in("id", senderIds)
-        : { data: [], error: null };
+          .eq("conversation_id", conversationId).order("created_at", { ascending: false }).limit(100),
+      ]);
+      if (conversationResult.error) throw conversationResult.error;
+      if (messagesResult.error) throw messagesResult.error;
+      const conversation = conversationResult.data;
+      if (!conversation || ![conversation.participant_one, conversation.participant_two].includes(userId)) {
+        fail("You are not a member of this conversation.", 403);
+      }
+      const otherId = conversation.participant_one === userId
+        ? conversation.participant_two
+        : conversation.participant_one;
+      const newestFirst = messagesResult.data || [];
+      const senderIds = [...new Set(newestFirst.map((message) => message.sender_id))];
+      const [{ data: friendship, error: friendshipError }, { data: profiles, error: profileError }, { data: reactions, error: reactionsError }] = await Promise.all([
+        db.from("friendships").select("user_id")
+          .eq("user_id", userId).eq("friend_id", otherId).maybeSingle(),
+        senderIds.length
+          ? db.from("profiles").select("id,name,avatar").in("id", senderIds)
+          : Promise.resolve({ data: [], error: null }),
+        newestFirst.length
+          ? db.from("direct_message_reactions").select("message_id,user_id,emoji")
+            .in("message_id", newestFirst.map((message) => message.id))
+          : Promise.resolve({ data: [], error: null }),
+      ]);
+      if (friendshipError) throw friendshipError;
+      if (!friendship) fail("This conversation is unavailable because the friendship is no longer active.", 403);
       if (profileError) throw profileError;
-      const { data: reactions, error: reactionsError } = (messages || []).length
-        ? await db.from("direct_message_reactions").select("message_id,user_id,emoji").in("message_id", (messages || []).map((message) => message.id))
-        : { data: [], error: null };
       if (reactionsError) throw reactionsError;
       const profileById = new Map((profiles || []).map((profile) => [profile.id, profile]));
       const reactionsByMessage = new Map<string, Array<{ user_id: string; emoji: string }>>();
@@ -3448,7 +3488,7 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
         list.push(reaction);
         reactionsByMessage.set(reaction.message_id, list);
       }
-      return response(200, (messages || []).map((message) => ({
+      return response(200, newestFirst.reverse().map((message) => ({
         id: message.id,
         conversationId: message.conversation_id,
         senderId: message.sender_id,
