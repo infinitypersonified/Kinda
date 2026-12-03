@@ -674,6 +674,14 @@
   .profile-setup-actions .button { justify-content: center; padding-inline: 10px; font-size: 11px; }
 }
 
+.friendship-streak-item { align-items: flex-start; }
+.friendship-streak-copy > b { line-height: 1.35; }
+.friendship-streak-item .growth-actions { flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 680px) {
+  .friendship-streak-item { flex-direction: column; gap: 9px; }
+  .friendship-streak-item .growth-actions { width: 100%; justify-content: flex-start; gap: 9px; }
+}
+
 /* Chat */
 .chat-page {
   min-height: 100vh;

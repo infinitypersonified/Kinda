@@ -3574,17 +3574,43 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
       if (membershipError) throw membershipError;
       const ids = (memberships || []).map((row) => row.streak_id);
       if (!ids.length) return response(200, []);
+      const { data: initialStreaks, error: initialStreaksError } = await db.from("friendship_streaks")
+        .select("id,created_by,purpose,activity,status,starts_on,timezone,current_days,best_days,last_completed_on,created_at,updated_at")
+        .in("id", ids).order("updated_at", { ascending: false });
+      if (initialStreaksError) throw initialStreaksError;
+      const activeStreaks = (initialStreaks || []).filter((streak) => streak.status === "active");
+      const todayEntries = await Promise.all(activeStreaks.map(async (streak) => {
+        const { data: streakDay, error: reconcileError } = await db.rpc(
+          "reconcile_friendship_streak_today",
+          { target_streak: streak.id },
+        );
+        if (reconcileError) throw reconcileError;
+        return [streak.id, streakDay] as const;
+      }));
+      const streakDays = new Map(todayEntries);
       const { data: streaks, error } = await db.from("friendship_streaks")
         .select("id,created_by,purpose,activity,status,starts_on,timezone,current_days,best_days,last_completed_on,created_at,updated_at")
         .in("id", ids).order("updated_at", { ascending: false });
       if (error) throw error;
+      const { data: sentNudges, error: sentNudgesError } = activeStreaks.length
+        ? await db.from("nudges").select("streak_id,streak_day")
+          .eq("from_user_id", userId).in("streak_id", activeStreaks.map((streak) => streak.id))
+        : { data: [], error: null };
+      if (sentNudgesError) throw sentNudgesError;
+      const nudgeKeys = new Set((sentNudges || []).map((row) => `${row.streak_id}:${row.streak_day}`));
       const rows = await Promise.all((streaks || []).map(async (streak) => {
         const [{ data: members }, { data: checkins }] = await Promise.all([
           db.from("friendship_streak_members").select("user_id,status").eq("streak_id", streak.id),
           db.from("friendship_streak_checkins").select("user_id,local_day,checked_in_at").eq("streak_id", streak.id).order("local_day", { ascending: false }).limit(14),
         ]);
         const profiles = members?.length ? await db.from("profiles").select("id,name,avatar").in("id", members.map((member) => member.user_id)) : { data: [] };
-        return { ...streak, members: (members || []).map((member) => ({ ...member, profile: (profiles.data || []).find((profile) => profile.id === member.user_id) || null })), checkins: checkins || [] };
+        const streakDay = streakDays.get(streak.id);
+        return {
+          ...streak,
+          members: (members || []).map((member) => ({ ...member, profile: (profiles.data || []).find((profile) => profile.id === member.user_id) || null })),
+          checkins: checkins || [],
+          nudgeSentToday: Boolean(streakDay && nudgeKeys.has(`${streak.id}:${streakDay}`)),
+        };
       }));
       return response(200, rows);
     }
@@ -3635,6 +3661,11 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
             .update({ status: "active", updated_at: new Date().toISOString() })
             .eq("id", friendshipStreakRoute[1]);
           if (activationError) throw activationError;
+          const { error: reconcileError } = await db.rpc(
+            "reconcile_friendship_streak_today",
+            { target_streak: friendshipStreakRoute[1] },
+          );
+          if (reconcileError) throw reconcileError;
         }
         return response(200, { ok: true, status: "accepted" });
       }
@@ -3643,6 +3674,61 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
       const { error } = await db.from("friendship_streaks").update({ status: nextStatus, updated_at: new Date().toISOString(), ...(nextStatus === "ended" ? { ended_at: new Date().toISOString() } : {}) }).eq("id", friendshipStreakRoute[1]);
       if (error) throw error;
       return response(200, { ok: true, status: nextStatus });
+    }
+
+    const friendshipStreakNudgeRoute = pathname.match(/^\/friendship-streaks\/([^/]+)\/nudge$/);
+    if (method === "POST" && friendshipStreakNudgeRoute) {
+      const streakId = friendshipStreakNudgeRoute[1];
+      const membership = await friendshipStreakMember(streakId);
+      if (membership.status !== "accepted") fail("Accept this streak invitation before sending a nudge.");
+      const { data: streak, error: streakError } = await db.from("friendship_streaks")
+        .select("id,status,timezone").eq("id", streakId).maybeSingle();
+      if (streakError) throw streakError;
+      if (!streak || streak.status !== "active") fail("This friendship streak is not active.");
+      const { data: streakDay, error: reconcileError } = await db.rpc(
+        "reconcile_friendship_streak_today",
+        { target_streak: streakId },
+      );
+      if (reconcileError) throw reconcileError;
+      if (!streakDay) fail("This friendship streak is not active.");
+
+      const { data: acceptedMembers, error: membersError } = await db.from("friendship_streak_members")
+        .select("user_id").eq("streak_id", streakId).eq("status", "accepted");
+      if (membersError) throw membersError;
+      if ((acceptedMembers || []).length !== 2) fail("Both friends must accept this streak first.");
+      const friendId = acceptedMembers?.find((member) => member.user_id !== userId)?.user_id;
+      if (!friendId) fail("Could not find the other person in this streak.");
+
+      const { data: todayCheckins, error: checkinsError } = await db.from("friendship_streak_checkins")
+        .select("user_id").eq("streak_id", streakId).eq("local_day", streakDay)
+        .in("user_id", [userId, friendId]);
+      if (checkinsError) throw checkinsError;
+      const checkedInIds = new Set((todayCheckins || []).map((row) => row.user_id));
+      if (!checkedInIds.has(userId)) fail("Complete any task today before nudging your friend.");
+      if (checkedInIds.has(friendId)) fail("Your friend has already checked in today.");
+
+      const { data: createdNudge, error: insertError } = await db.from("nudges").insert({
+        from_user_id: userId,
+        to_user_id: friendId,
+        task_id: null,
+        streak_id: streakId,
+        streak_day: streakDay,
+      }).select("id").single();
+      if (insertError?.code === "23505") return response(200, { ok: true, alreadySent: true });
+      if (insertError) throw insertError;
+
+      const { data: sender } = await db.from("profiles").select("name")
+        .eq("id", userId).maybeSingle();
+      const senderName = sender?.name || "Your friend";
+      await notifyPush([friendId], {
+        title: `${senderName} is cheering you on`,
+        body: "They completed a task today. Complete any task to keep your shared streak going.",
+        tag: `friendship-streak-${streakId}-${streakDay}`,
+        kind: "nudge",
+        nudgeId: String(createdNudge.id),
+        senderName,
+      });
+      return response(201, { ok: true, alreadySent: false });
     }
 
     if (method === "GET" && pathname === "/shared-goals") {
@@ -3855,14 +3941,14 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
     }
     if (method === "GET" && pathname === "/nudges") {
       const { data: rows, error } = await db.from("nudges").select(
-        "id,to_user_id,from_user_id,task_id,seen,created_at",
+        "id,to_user_id,from_user_id,task_id,streak_id,seen,created_at",
       ).eq(
         "to_user_id",
         userId,
       ).order("created_at", { ascending: false }).limit(20);
       if (error) throw error;
       const nudgeRows = rows || [];
-      const taskIds = [...new Set(nudgeRows.map((row) => row.task_id))];
+      const taskIds = [...new Set(nudgeRows.map((row) => row.task_id).filter((id): id is string => Boolean(id)))];
       const senderIds = [...new Set(nudgeRows.map((row) => row.from_user_id))];
       const [tasksResult, profilesResult] = await Promise.all([
         taskIds.length
@@ -3891,14 +3977,16 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
         profilesResult.data.map((profile) => [profile.id, profile]),
       );
       return response(200, nudgeRows.flatMap((row) => {
-        const task = tasksById.get(row.task_id);
-        if (!task) return [];
+        const task = row.task_id ? tasksById.get(row.task_id) : undefined;
+        const taskTitle = task?.title || (row.streak_id ? "your shared streak" : "");
+        if (!taskTitle) return [];
         const profile = profilesById.get(row.from_user_id);
         return [{
           id: row.id,
           fromName: profile?.name || "A friend",
           fromAvatar: profile?.avatar || "",
-          taskTitle: task.title,
+          kind: row.streak_id ? "friendship_streak" : "task",
+          taskTitle,
           seen: row.seen,
           createdAt: row.created_at,
         }];

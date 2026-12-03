@@ -192,3 +192,40 @@
 @media (min-width: 781px) {
   .chat-layout.chat-open .conversation-list { display: block; }
 }
+
+/* Direct-message bubbles use the active theme's palette in both color modes. */
+.inbox-page .inbox-message p {
+  border: 1px solid var(--border);
+  border-radius: 16px 16px 16px 5px;
+  background: var(--surface);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.inbox-page .inbox-message.mine p {
+  border-color: color-mix(in srgb, var(--accent-deep) 22%, transparent);
+  border-radius: 16px 16px 5px 16px;
+  background: var(--soft-accent);
+  color: var(--accent-deep);
+}
+
+.inbox-page .inbox-message time {
+  color: var(--muted);
+}
+
+.inbox-page .inbox-message-reactions button {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.inbox-page .inbox-message-reactions button.active {
+  border-color: var(--accent-deep);
+  background: var(--soft-accent);
+  color: var(--accent-deep);
+}
+
+.inbox-page .inbox-message-reactions button:focus-visible {
+  outline: 2px solid var(--accent-deep);
+  outline-offset: 2px;
+}

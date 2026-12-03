@@ -3775,6 +3775,13 @@ function WorkspaceApp({ authClient, client }) {
     }
   }
 
+  async function nudgeFriendshipStreak(streakId) {
+    return api(`/friendship-streaks/${streakId}/nudge`, {
+      method: "POST",
+      body: "{}",
+    });
+  }
+
   async function copyInviteLink(group) {
     const link = inviteLinks[group.id];
     if (!link) return;
@@ -4304,6 +4311,7 @@ function WorkspaceApp({ authClient, client }) {
               results={searchResults}
               searchLoading={friendSearchLoading}
               requestApi={api}
+              onNudgeStreak={nudgeFriendshipStreak}
               onAdd={addFriend}
               onRequestsChanged={async () => {
                 await Promise.all([loadWorkspace(), loadActivity()]);
@@ -6562,6 +6570,7 @@ function FriendsPage({
   results = [],
   searchLoading,
   requestApi,
+  onNudgeStreak,
   onAdd,
   onRequestsChanged,
   onOpen,
@@ -6577,6 +6586,7 @@ function FriendsPage({
   const [streakForm, setStreakForm] = useState({ friendId: "", purpose: "General accountability" });
   const [goalForm, setGoalForm] = useState({ title: "", targetValue: "7", unit: "check-ins", friendIds: [] });
   const [socialBusy, setSocialBusy] = useState(false);
+  const [nudgeBusyId, setNudgeBusyId] = useState(null);
   const [friendFilter, setFriendFilter] = useState("");
 
   useEffect(() => {
@@ -6622,6 +6632,20 @@ function FriendsPage({
     try { await requestApi(`/friendship-streaks/${streak.id}`, { method: "PATCH", body: JSON.stringify({ action }) }); await loadSharedGrowth(); }
     catch (error) { onNotify?.(error.message || "Could not update the friendship streak."); }
     finally { setSocialBusy(false); }
+  }
+
+  async function nudgeStreak(streak, friendName) {
+    if (nudgeBusyId === streak.id) return;
+    setNudgeBusyId(streak.id);
+    try {
+      const result = await onNudgeStreak(streak.id);
+      await loadSharedGrowth();
+      onNotify?.(result?.alreadySent ? `You already nudged ${friendName} today.` : `Nudge sent to ${friendName}.`);
+    } catch (error) {
+      onNotify?.(error.message || "Could not send that streak nudge.");
+    } finally {
+      setNudgeBusyId(null);
+    }
   }
 
   async function createGoal(event) {
@@ -6694,11 +6718,45 @@ function FriendsPage({
               {streaks.length ? streaks.map((streak) => {
                 const streakDay = new Intl.DateTimeFormat("en-CA", { timeZone: streak.timezone || "UTC" }).format(new Date());
                 const mine = (streak.checkins || []).some((item) => item.user_id === user?.id && item.local_day === streakDay);
+                const otherCheckedIn = (streak.checkins || []).some((item) => item.user_id !== user?.id && item.local_day === streakDay);
                 const ownMembership = (streak.members || []).find((member) => member.user_id === user?.id);
-                const invitedMember = (streak.members || []).find((member) => member.status === "invited");
+                const friendMember = (streak.members || []).find((member) => member.user_id !== user?.id);
+                const friendName = friendMember?.profile?.name || "your friend";
                 const needsMyAcceptance = streak.status === "pending" && ownMembership?.status === "invited";
-                const waitingForFriend = streak.status === "pending" && ownMembership?.status === "accepted" && invitedMember;
-                return <article className="growth-item" key={streak.id}><div><b>{streak.purpose}</b><small>One task each · {mine ? "Your task is done today" : "Waiting for today's task"}</small></div><div className="growth-actions">{needsMyAcceptance ? <button className="button button-secondary small-button" disabled={socialBusy} onClick={() => updateStreak(streak, "accept")}>Accept invite</button> : waitingForFriend ? <span className="people-request-status">Waiting for {invitedMember.profile?.name || "your friend"}</span> : streak.status === "active" ? <span className="friend-streak-current"><Flame size={15} aria-hidden="true" />{streak.current_days || 0} days</span> : null}{streak.status === "active" && <button className="text-link" disabled={socialBusy} onClick={() => updateStreak(streak, "pause")}>Pause</button>}</div></article>;
+                const waitingForFriend = streak.status === "pending" && ownMembership?.status === "accepted";
+                const todayProgress = mine && otherCheckedIn
+                  ? "You both checked in today"
+                  : mine
+                    ? `${friendName} hasn't checked in today`
+                    : otherCheckedIn
+                      ? `You haven't checked in today · ${friendName} has`
+                      : "Neither of you has checked in today";
+                const streakStatus = streak.status === "active"
+                  ? todayProgress
+                  : needsMyAcceptance
+                    ? `${friendName} invited you`
+                    : waitingForFriend
+                      ? `Awaiting ${friendName}'s response`
+                      : streak.status === "paused"
+                        ? "Streak paused"
+                        : streak.status === "ended"
+                          ? "Streak ended"
+                          : "Invitation pending";
+                return <article className="growth-item friendship-streak-item" key={streak.id}>
+                  <div className="friendship-streak-copy">
+                    <b>Streak with {friendName}</b>
+                    <small>{streak.purpose} · {streakStatus}</small>
+                  </div>
+                  <div className="growth-actions">
+                    {needsMyAcceptance ? <button className="button button-secondary small-button" disabled={socialBusy} onClick={() => updateStreak(streak, "accept")}>Accept invite</button> : waitingForFriend ? <span className="people-request-status">Awaiting response</span> : streak.status === "active" ? <>
+                      <span className="friend-streak-current"><Flame size={15} aria-hidden="true" />{streak.current_days || 0} days</span>
+                      {mine && !otherCheckedIn && (streak.nudgeSentToday
+                        ? <span className="people-request-status">Nudge sent</span>
+                        : <button className="button button-secondary small-button" disabled={nudgeBusyId === streak.id} onClick={() => nudgeStreak(streak, friendName)}><Send size={13} /> {nudgeBusyId === streak.id ? "Sending..." : "Nudge"}</button>)}
+                      <button className="text-link" disabled={socialBusy} onClick={() => updateStreak(streak, "pause")}>Pause</button>
+                    </> : null}
+                  </div>
+                </article>;
               }) : <p className="quiet-empty">No shared streaks yet.</p>}
               {friends.length > 0 && <details className="growth-start"><summary>Start a friendship streak</summary><p className="growth-rule-note">Any completed task counts as your daily check-in.</p><form className="inline-growth-form" onSubmit={createStreak}><FriendSelect friends={friends} value={streakForm.friendId} onChange={(friendId) => setStreakForm((current) => ({ ...current, friendId }))} label="Choose a friend for this streak" /><button className="button button-secondary small-button" disabled={!streakForm.friendId || socialBusy}>Invite</button></form></details>}
             </div>
@@ -8028,8 +8086,12 @@ function ActivityPage({ activity, nudges = [], userId, onReact, onFindPeople }) 
             >
               <Avatar name={nudge.fromName} avatar={nudge.fromAvatar} />
               <p>
-                <b>{nudge.fromName}</b> nudged you about{" "}
-                <strong>{nudge.taskTitle}</strong>
+                {nudge.kind === "friendship_streak" ? <>
+                  <b>{nudge.fromName}</b> cheered you on to keep your <strong>shared streak</strong> going.
+                </> : <>
+                  <b>{nudge.fromName}</b> nudged you about{" "}
+                  <strong>{nudge.taskTitle}</strong>
+                </>}
               </p>
               <small>{dateTime(nudge.createdAt)}</small>
             </article>
