@@ -80,7 +80,7 @@ import {
 } from "lucide-react";
 import { createSupabaseApi, createSupabaseLive } from "./supabaseApi.js";
 import { createSupabaseAuthClient } from "./supabaseAuth.js";
-import { capturePageview } from "./analytics.js";
+import { capturePageview, setAnalyticsConsent } from "./analytics.js";
 import { shareProgressCard, socialShareUrl } from "./share.js";
 import { emojiGroups } from "./emoji.js";
 
@@ -188,11 +188,12 @@ const pages = [
   { id: "home", label: "Home", icon: House },
   { id: "tasks", label: "My Tasks", icon: CheckSquare2 },
   { id: "badges", label: "Badges", icon: Award },
+  { id: "friends", label: "Friends", icon: Users },
+  { id: "inbox", label: "Messages", icon: MessageCircle },
   { id: "circles", label: "Circles", icon: Users },
   { id: "activity", label: "Activity", icon: Heart },
   { id: "weekly", label: "Weekly", icon: BarChart3 },
   { id: "growth", label: "Growth", icon: TrendingUp },
-  { id: "chat", label: "Chat", icon: MessageCircle },
   { id: "profile", label: "Profile", icon: UserRound },
   { id: "settings", label: "Settings", icon: Settings },
 ];
@@ -295,14 +296,24 @@ function dateTime(value) {
   }).format(date);
 }
 
-// Bump this key and update the first whatsNew entry for each user-facing release.
-const WHATS_NEW_VERSION = "2026-11-26-kinda-intelligence";
-const PRODUCT_TOUR_VERSION = "basics-v1";
+// Bump this key whenever the in-app release banner introduces a new update.
+const WHATS_NEW_VERSION = "2026-12-03-legal-center";
+const PRODUCT_TOUR_VERSION = "guided-v2-interactive";
 const whatsNew = [
   [
     "✦",
-    "Meet Kinda Intelligence",
-    "Set a goal, get a personal next step, and add it to your tasks. Choose daily, weekly, monthly, or yearly check-ins.",
+    "Your privacy, more clearly explained",
+    "Read Kinda’s Terms, Privacy Notice, and Community Rules. Choose whether optional analytics are enabled, and see what the choice means before you decide.",
+  ],
+  [
+    "ðŸ‘‹",
+    "A clearer signup agreement",
+    "New accounts confirm the Terms, Privacy Notice, and age requirements before continuing.",
+  ],
+  [
+    "ðŸ“",
+    "A legal and privacy center",
+    "Find data controls, safety guidance, and privacy choices in one place.",
   ],
   [
     "📣",
@@ -338,21 +349,33 @@ const whatsNew = [
 const productTourSteps = [
   {
     selector: '[data-tour="home-new-task"]',
-    title: "Start with one small task",
-    text: "Add what you want to do. You can set a date, priority, or reminder later.",
-    nextLabel: "Next",
+    title: "Let’s add your first task",
+    text: "Click the highlighted button to open the task form.",
+    action: "click",
   },
   {
-    selector: '[data-tour="home-tasks"] .section-title-row',
-    title: "Your plan lives here",
-    text: "See what’s on your plate, mark progress, and adjust your day as it changes.",
-    nextLabel: "Show me Kinda Intelligence",
+    selector: '[data-tour="task-title"]',
+    title: "Name one small thing",
+    text: "Type a task you want to do. The pointer will move when you’re ready to save it.",
+    action: "type",
+  },
+  {
+    selector: '[data-tour="task-save"]',
+    title: "Save it to your plan",
+    text: "Click Add task. Kinda will save it and then show you where to get help planning.",
+    action: "click",
+  },
+  {
+    selector: '[data-tour="growth-nav"]',
+    title: "Open Growth",
+    text: "Click Growth to meet Kinda Intelligence and get a next step based on your goal.",
+    action: "click",
   },
   {
     selector: '[data-tour="growth-coach"] .growth-coach-form',
-    title: "Ask Kinda Intelligence",
-    text: "Tell Kinda your goal, ask what to focus on, and add a suggested next step to your tasks.",
-    nextLabel: "Start exploring",
+    title: "Try Ask Kinda",
+    text: "Ask what to focus on. Kinda can suggest a step and let you add it to your tasks.",
+    action: "ask",
   },
 ];
 
@@ -387,6 +410,8 @@ const accents = [
   ["olive", "Olive", "#66782c"],
   ["rose", "Rose", "#c24468"],
 ];
+
+const LEGAL_VERSION = "2026-12-03";
 
 function formatMinutes(total) {
   const minutes = Math.max(0, Math.round(Number(total) || 0));
@@ -507,36 +532,97 @@ function SkeletonList({ rows = 3 }) {
   );
 }
 
+function FocusWheelColumn({ label, value, count, onChange }) {
+  const wheelRef = useRef(null);
+  const timerRef = useRef(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  useLayoutEffect(() => {
+    if (wheelRef.current) wheelRef.current.scrollTop = value * 40;
+  }, [value]);
+
+  useEffect(() => () => window.clearTimeout(timerRef.current), []);
+
+  function handleScroll() {
+    window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => {
+      const node = wheelRef.current;
+      if (!node) return;
+      const nextValue = Math.max(0, Math.min(count - 1, Math.round(node.scrollTop / 40)));
+      onChangeRef.current(nextValue);
+      node.scrollTo({ top: nextValue * 40, behavior: "smooth" });
+    }, 90);
+  }
+
+  function choose(valueToChoose) {
+    if (wheelRef.current) wheelRef.current.scrollTo({ top: valueToChoose * 40, behavior: "smooth" });
+    onChange(valueToChoose);
+  }
+
+  function handleKeyDown(event) {
+    let nextValue = value;
+    if (event.key === "ArrowUp") nextValue -= 1;
+    else if (event.key === "ArrowDown") nextValue += 1;
+    else if (event.key === "PageUp") nextValue -= 5;
+    else if (event.key === "PageDown") nextValue += 5;
+    else if (event.key === "Home") nextValue = 0;
+    else if (event.key === "End") nextValue = count - 1;
+    else return;
+    event.preventDefault();
+    choose(Math.max(0, Math.min(count - 1, nextValue)));
+  }
+
+  return (
+    <div className="focus-wheel-column">
+      <span className="focus-wheel-label">{label}</span>
+      <div className="focus-wheel-window">
+        <div className="focus-wheel-list" role="listbox" aria-label={label} aria-activedescendant={`${label.toLowerCase()}-option-${value}`} tabIndex={0} ref={wheelRef} onScroll={handleScroll} onKeyDown={handleKeyDown}>
+          <span className="focus-wheel-spacer" aria-hidden="true" />
+          {Array.from({ length: count }, (_, index) => (
+            <button className={`focus-wheel-option${index === value ? " selected" : ""}`} id={`${label.toLowerCase()}-option-${index}`} type="button" role="option" aria-selected={index === value} key={index} onClick={() => choose(index)}>
+              {String(index).padStart(2, "0")}
+            </button>
+          ))}
+          <span className="focus-wheel-spacer" aria-hidden="true" />
+        </div>
+        <span className="focus-wheel-selection" aria-hidden="true" />
+      </div>
+    </div>
+  );
+}
+
 function FocusTimeField({ defaultValue = 25 }) {
-  const [minutes, setMinutes] = useState(String(defaultValue));
-  const value = Number(minutes);
+  const initialValue = Math.max(1, Math.min(1440, Math.round(Number(defaultValue) || 25)));
+  const [hours, setHours] = useState(Math.floor(initialValue / 60));
+  const [minutes, setMinutes] = useState(initialValue % 60);
+  const value = hours * 60 + minutes;
+
+  function setDuration(total) {
+    const safeTotal = Math.max(1, Math.min(1440, total));
+    setHours(Math.floor(safeTotal / 60));
+    setMinutes(safeTotal % 60);
+  }
+
+  useEffect(() => {
+    const nextValue = Math.max(1, Math.min(1440, Math.round(Number(defaultValue) || 25)));
+    setHours(Math.floor(nextValue / 60));
+    setMinutes(nextValue % 60);
+  }, [defaultValue]);
+
   return (
     <div className="focus-time-field">
-      <label>
-        Focus time{" "}
-        <span className="optional-label">
-          {value > 0 ? formatMinutes(value) : "Enter minutes"}
-        </span>
-        <input
-          name="targetMinutes"
-          type="number"
-          inputMode="numeric"
-          min="1"
-          max="1440"
-          step="1"
-          value={minutes}
-          onChange={(event) => setMinutes(event.target.value)}
-          required
-        />
-      </label>
-      <div className="chip-row">
+      <div className="focus-time-heading"><span>Focus time</span><strong>{formatMinutes(value)}</strong></div>
+      <input name="targetMinutes" type="hidden" value={value} />
+      <div className="focus-wheel-picker" aria-label="Select focus duration">
+        <FocusWheelColumn label="Hours" value={hours} count={25} onChange={(nextHours) => setDuration(nextHours * 60 + minutes)} />
+        <span className="focus-wheel-unit" aria-hidden="true">h</span>
+        <FocusWheelColumn label="Minutes" value={minutes} count={60} onChange={(nextMinutes) => setDuration(hours * 60 + nextMinutes)} />
+        <span className="focus-wheel-unit" aria-hidden="true">m</span>
+      </div>
+      <div className="chip-row" aria-label="Popular focus times">
         {[15, 25, 45, 60, 90, 120].map((preset) => (
-          <button
-            type="button"
-            key={preset}
-            className={`chip ${value === preset ? "selected" : ""}`}
-            onClick={() => setMinutes(String(preset))}
-          >
+          <button type="button" key={preset} className={`chip ${value === preset ? "selected" : ""}`} aria-pressed={value === preset} onClick={() => setDuration(preset)}>
             {formatMinutes(preset)}
           </button>
         ))}
@@ -1050,17 +1136,18 @@ function InstallCard({ variant = "banner" }) {
 }
 
 function WhatsNewBanner({ onClose, onTry }) {
-  const [icon, title, text] = whatsNew[0];
+  const title = "Your privacy, more clearly explained";
+  const text = "Explore Kinda's Terms, Privacy Notice, and Community Rules. See the signup agreement and choose whether optional analytics are enabled.";
   return (
     <aside className="release-banner" aria-label="New in Kinda" aria-live="polite">
-      <span className="release-banner-mark" aria-hidden="true">{icon}</span>
+      <span className="release-banner-mark" aria-hidden="true"><Shield size={20} /></span>
       <div className="release-banner-copy">
         <small>NEW IN KINDA</small>
         <b>{title}</b>
         <p>{text}</p>
       </div>
       <button className="button button-primary small-button" type="button" onClick={onTry}>
-        Try it in Growth <ArrowRight size={15} />
+        See the demo <ArrowRight size={15} />
       </button>
       <button className="icon-quiet release-banner-close" type="button" onClick={onClose} aria-label="Dismiss update">
         <X size={16} />
@@ -1069,11 +1156,70 @@ function WhatsNewBanner({ onClose, onTry }) {
   );
 }
 
-function ProductTour({ stepIndex, onNext, onSkip }) {
+function LegalChangesDemo({ onClose }) {
+  const [step, setStep] = useState("signup");
+  const [agreementChecked, setAgreementChecked] = useState(false);
+  const [demoAnalyticsChoice, setDemoAnalyticsChoice] = useState("undecided");
+
+  return (
+    <Modal
+      title="See the new privacy choices"
+      subtitle="A short preview of what a new Kinda member sees. This demo does not create an account or save a consent choice."
+      onClose={onClose}
+      className="legal-demo-modal"
+    >
+      <div className="legal-demo-tabs" role="tablist" aria-label="Privacy feature demo">
+        <button type="button" role="tab" aria-selected={step === "signup"} className={step === "signup" ? "active" : ""} onClick={() => setStep("signup")}>1. Signup</button>
+        <button type="button" role="tab" aria-selected={step === "privacy"} className={step === "privacy" ? "active" : ""} onClick={() => setStep("privacy")}>2. Privacy choice</button>
+      </div>
+
+      {step === "signup" ? (
+        <section className="legal-demo-panel" role="tabpanel">
+          <span className="legal-demo-label">ACCOUNT SETUP PREVIEW</span>
+          <h3>Before you join</h3>
+          <p>New members can review Kinda’s Terms and Privacy Notice before agreeing.</p>
+          <label className="auth-legal-consent legal-demo-agreement">
+            <input type="checkbox" checked={agreementChecked} onChange={(event) => setAgreementChecked(event.target.checked)} />
+            <span>I agree to the <a href="/legal.html#terms" target="_blank" rel="noreferrer">Terms</a>, have read the <a href="/legal.html#privacy" target="_blank" rel="noreferrer">Privacy Notice</a>, and confirm I am at least 13. If required locally, my parent or guardian has approved my use.</span>
+          </label>
+          <button type="button" className="button button-primary full-button" disabled={!agreementChecked} onClick={() => setStep("privacy")}>{agreementChecked ? "Continue preview" : "Check to preview signup"} <ArrowRight size={15} /></button>
+          <small className="legal-demo-footnote">Preview only. No details or agreement are submitted.</small>
+        </section>
+      ) : (
+        <section className="legal-demo-panel" role="tabpanel">
+          <span className="legal-demo-label">OPTIONAL ANALYTICS</span>
+          <h3>Your choice, before tracking</h3>
+          <p>Essential storage keeps sign-in and preferences working. Optional analytics remain off unless you allow them.</p>
+          <div className={`legal-demo-choice ${demoAnalyticsChoice}`} aria-live="polite">
+            {demoAnalyticsChoice === "undecided" ? "No choice made in this demo" : demoAnalyticsChoice === "accepted" ? "Demo choice: analytics allowed" : "Demo choice: analytics rejected"}
+          </div>
+          <div className="legal-demo-actions">
+            <button type="button" className="button button-secondary small-button" aria-pressed={demoAnalyticsChoice === "rejected"} onClick={() => setDemoAnalyticsChoice("rejected")}>Reject analytics</button>
+            <button type="button" className="button button-primary small-button" aria-pressed={demoAnalyticsChoice === "accepted"} onClick={() => setDemoAnalyticsChoice("accepted")}>Allow analytics</button>
+          </div>
+          <small className="legal-demo-footnote">These buttons only change this preview. Manage your real setting in Settings → Your Data.</small>
+        </section>
+      )}
+
+      <a className="legal-demo-document-link" href="/legal.html">Read the Legal &amp; Privacy Center <ArrowRight size={14} /></a>
+    </Modal>
+  );
+}
+
+function ProductTour({ stepIndex, onSkip, menuOpen, taskTourSaving }) {
   const [targetRect, setTargetRect] = useState(null);
   const [cardPosition, setCardPosition] = useState(null);
   const cardRef = useRef(null);
   const step = productTourSteps[stepIndex];
+  const mobileNavigationStep = stepIndex === 3 && window.innerWidth <= 780;
+  const selector = mobileNavigationStep && !menuOpen
+    ? '[data-tour="mobile-menu"]'
+    : step.selector;
+  const stepText = taskTourSaving && stepIndex === 2
+    ? "Saving your first task. One moment…"
+    : mobileNavigationStep && !menuOpen
+      ? "Click the menu button. Then choose Growth from the menu."
+      : step.text;
 
   useLayoutEffect(() => {
     let retryTimer;
@@ -1083,7 +1229,7 @@ function ProductTour({ stepIndex, onNext, onSkip }) {
     setCardPosition(null);
     const update = () => {
       if (cancelled) return;
-      const target = document.querySelector(step.selector);
+      const target = document.querySelector(selector);
       if (!target) {
         retryTimer = window.setTimeout(update, 120);
         return;
@@ -1105,7 +1251,7 @@ function ProductTour({ stepIndex, onNext, onSkip }) {
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
     };
-  }, [step.selector]);
+  }, [selector]);
 
   useLayoutEffect(() => {
     if (!targetRect || !cardRef.current) {
@@ -1124,20 +1270,15 @@ function ProductTour({ stepIndex, onNext, onSkip }) {
   }, [targetRect, stepIndex]);
 
   useEffect(() => {
+    const target = document.querySelector(selector);
+    if (target && target.matches("button, input, select, textarea")) {
+      target.focus({ preventScroll: true });
+    }
+  }, [selector]);
+
+  useEffect(() => {
     const onKeyDown = (event) => {
       if (event.key === "Escape") onSkip();
-      if (event.key !== "Tab" || !cardRef.current) return;
-      const controls = [...cardRef.current.querySelectorAll("button:not(:disabled)")];
-      if (!controls.length) return;
-      const first = controls[0];
-      const last = controls[controls.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -1145,13 +1286,19 @@ function ProductTour({ stepIndex, onNext, onSkip }) {
 
   return createPortal(
     <div className="product-tour-layer">
-      <div className="product-tour-shield" />
-      {targetRect && <div className="product-tour-spotlight" style={{
-        top: targetRect.top - 7,
-        left: targetRect.left - 7,
-        width: targetRect.width + 14,
-        height: targetRect.height + 14,
-      }} />}
+      {targetRect ? (() => {
+        const top = Math.max(0, targetRect.top - 7);
+        const left = Math.max(0, targetRect.left - 7);
+        const width = Math.min(window.innerWidth - left, targetRect.width + 14);
+        const height = Math.min(window.innerHeight - top, targetRect.height + 14);
+        return <>
+          <div className="product-tour-shade" style={{ top: 0, left: 0, width: "100vw", height: top }} />
+          <div className="product-tour-shade" style={{ top, left: 0, width: left, height }} />
+          <div className="product-tour-shade" style={{ top, left: left + width, width: window.innerWidth - left - width, height }} />
+          <div className="product-tour-shade" style={{ top: top + height, left: 0, width: "100vw", height: window.innerHeight - top - height }} />
+          <div className="product-tour-spotlight" style={{ top, left, width, height }} />
+        </>;
+      })() : <div className="product-tour-shade full" />}
       <section
         ref={cardRef}
         className={`product-tour-card ${cardPosition?.arrow || "centered"}`}
@@ -1160,19 +1307,28 @@ function ProductTour({ stepIndex, onNext, onSkip }) {
           top: cardPosition.top,
           "--tour-arrow-left": `${cardPosition.arrowLeft}px`,
         } : undefined}
-        role="dialog"
-        aria-modal="true"
+        role="region"
+        aria-live="polite"
+        aria-label="Guided tour"
         aria-labelledby="product-tour-title"
         aria-describedby="product-tour-copy"
       >
         <div className="product-tour-progress">STEP {stepIndex + 1} OF {productTourSteps.length}</div>
         <h2 id="product-tour-title">{step.title}</h2>
-        <p id="product-tour-copy">{step.text}</p>
+        <p id="product-tour-copy">{stepText}</p>
+        <small className="product-tour-instruction">
+          {taskTourSaving && stepIndex === 2
+            ? "Saving…"
+            : step.action === "type"
+              ? "Type in the highlighted field to continue."
+              : step.action === "ask"
+                ? "Ask a question, then click Ask to finish."
+                : mobileNavigationStep && !menuOpen
+                  ? "Your next pointer appears in the menu."
+                  : "Click the highlighted control to continue."}
+        </small>
         <div className="product-tour-actions">
           <button className="text-link" type="button" onClick={onSkip}>Skip tour</button>
-          <button className="button button-primary small-button" type="button" onClick={onNext}>
-            {step.nextLabel} <ArrowRight size={15} />
-          </button>
         </div>
       </section>
     </div>,
@@ -1249,10 +1405,12 @@ function WorkspaceApp({ authClient, client }) {
       ? "tasks"
       : "home",
   );
+  const [inboxInitialMode, setInboxInitialMode] = useState("direct");
   const [loading, setLoading] = useState(!cachedBoot);
   const [authError, setAuthError] = useState("");
   const [authNotice, setAuthNotice] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
+  const legalAcceptanceSync = useRef(false);
   const [tasks, setTasks] = useState([]);
   const serverTasksRef = useRef([]);
   const opsRef = useRef([]);
@@ -1372,7 +1530,10 @@ function WorkspaceApp({ authClient, client }) {
   );
   const typingSentRef = useRef(0);
   const [showWhatsNew, setShowWhatsNew] = useState(false);
+  const [showLegalDemo, setShowLegalDemo] = useState(false);
   const [productTourStep, setProductTourStep] = useState(-1);
+  const [taskTourSaving, setTaskTourSaving] = useState(false);
+  const tourInitializedUserRef = useRef(null);
   const [showOnboardingSurvey, setShowOnboardingSurvey] = useState(false);
   const [reminderQueue, setReminderQueue] = useState([]);
   const [tasksLoaded, setTasksLoaded] = useState(false);
@@ -1776,6 +1937,24 @@ function WorkspaceApp({ authClient, client }) {
   }, [authPending, authSession?.user?.id, inviteToken, api, authClient]);
 
   useEffect(() => {
+    if (authPending || !authSession?.user?.id || legalAcceptanceSync.current) return;
+    let pending;
+    try { pending = JSON.parse(localStorage.getItem("kinda:pending-legal-acceptance") || "null"); }
+    catch { pending = null; }
+    if (!pending?.version || !pending?.acceptedAt || Date.now() - Date.parse(pending.acceptedAt) > 30 * 60 * 1000) {
+      if (pending) localStorage.removeItem("kinda:pending-legal-acceptance");
+      return;
+    }
+    legalAcceptanceSync.current = true;
+    authClient.updateUserMetadata({ legal_terms_version: pending.version, legal_accepted_at: pending.acceptedAt })
+      .then(({ error }) => {
+        if (!error) localStorage.removeItem("kinda:pending-legal-acceptance");
+        else legalAcceptanceSync.current = false;
+      })
+      .catch(() => { legalAcceptanceSync.current = false; });
+  }, [authPending, authSession?.user?.id, authClient]);
+
+  useEffect(() => {
     if (user && bootVerified.current) writeJson("kinda:boot", { user });
   }, [user]);
 
@@ -1968,7 +2147,12 @@ function WorkspaceApp({ authClient, client }) {
     const unsubs = groupIds.split(",").flatMap((id) => [
       live(
         `/groups/${id}/messages`,
-        (data) => setMessagesByGroup((current) => ({ ...current, [id]: data })),
+        (data) => setMessagesByGroup((current) => ({
+          ...current,
+          [id]: Array.isArray(data)
+            ? data.filter((message) => message && typeof message === "object" && message.id)
+            : [],
+        })),
         () => {},
       ),
       live(
@@ -2008,7 +2192,7 @@ function WorkspaceApp({ authClient, client }) {
   }, [goalsByGroup, user?.id]);
 
   useEffect(() => {
-    if (!user || page !== "chat" || !activeGroup || !chatMobileOpen)
+    if (!user || !["chat", "inbox"].includes(page) || !activeGroup || !chatMobileOpen)
       return undefined;
     const id = activeGroup.id;
     return live(
@@ -2128,7 +2312,7 @@ function WorkspaceApp({ authClient, client }) {
   const seenRef = useRef(seen);
   seenRef.current = seen;
   useEffect(() => {
-    if (page !== "chat" || !activeGroup || !chatMobileOpen) return;
+    if (!["chat", "inbox"].includes(page) || !activeGroup || !chatMobileOpen) return;
     setChatDivider({
       groupId: activeGroup.id,
       time: seenRef.current.chat[activeGroup.id] ?? null,
@@ -2154,7 +2338,7 @@ function WorkspaceApp({ authClient, client }) {
       );
     }
     if (
-      page === "chat" &&
+      ["chat", "inbox"].includes(page) &&
       activeGroup &&
       chatMobileOpen
     ) {
@@ -2186,7 +2370,7 @@ function WorkspaceApp({ authClient, client }) {
   ]);
 
   useEffect(() => {
-    if (!user || page !== "circles" || friendSearch.trim().length < 2) {
+    if (!user || !["circles", "friends"].includes(page) || friendSearch.trim().length < 2) {
       setSearchResults([]);
       return undefined;
     }
@@ -2454,7 +2638,7 @@ function WorkspaceApp({ authClient, client }) {
       bannerSeen.current[groupId] = last.id;
       if (last.senderId === user.id) return;
       const viewing =
-        page === "chat" &&
+        ["chat", "inbox"].includes(page) &&
         activeGroup?.id === groupId &&
         chatMobileOpen;
       if (viewing || document.hidden) return;
@@ -2512,14 +2696,25 @@ function WorkspaceApp({ authClient, client }) {
   }, [theme]);
 
   useEffect(() => {
-    if (!user?.id || !tasksLoaded) return;
+    if (!user?.id) {
+      tourInitializedUserRef.current = null;
+      return;
+    }
+    if (!tasksLoaded || tourInitializedUserRef.current === user.id) return;
     try {
       const tourKey = `kinda:product-tour:${user.id}:${PRODUCT_TOUR_VERSION}`;
       const releaseKey = `kinda:whatsnew:${user.id}`;
-      const createdAt = Date.parse(user.createdAt || "");
+      // Prefer the app profile field, but Supabase Auth's session is the
+      // source of truth and is available before the updated /me function ships.
+      const createdAt = Date.parse(user.createdAt || authSession?.user?.created_at || "");
       const accountAge = Date.now() - createdAt;
       const isNewAccount = Number.isFinite(createdAt) && accountAge >= -60 * 60 * 1000 && accountAge <= 30 * 86400000;
-      if (isNewAccount && localStorage.getItem(tourKey) !== "done") {
+      const firstUseDataReady = groupsLoaded && friendsLoaded;
+      const hasPriorUse = tasks.length > 0 || friends.length > 0 || groups.some((group) => group.memberCount > 1);
+      if (!isNewAccount && !firstUseDataReady) return;
+      const shouldShowTour = isNewAccount || !hasPriorUse;
+      tourInitializedUserRef.current = user.id;
+      if (shouldShowTour && localStorage.getItem(tourKey) !== "done") {
         setPage("home");
         setShowWhatsNew(false);
         setProductTourStep(0);
@@ -2531,7 +2726,17 @@ function WorkspaceApp({ authClient, client }) {
       setProductTourStep(-1);
       setShowWhatsNew(true);
     }
-  }, [user?.id, user?.createdAt, tasksLoaded]);
+  }, [
+    user?.id,
+    user?.createdAt,
+    authSession?.user?.created_at,
+    tasksLoaded,
+    groupsLoaded,
+    friendsLoaded,
+    tasks.length,
+    friends.length,
+    groups.some((group) => group.memberCount > 1),
+  ]);
 
   function closeWhatsNew() {
     setShowWhatsNew(false);
@@ -2554,13 +2759,6 @@ function WorkspaceApp({ authClient, client }) {
     }
   }
 
-  function advanceProductTour() {
-    if (productTourStep === 0) setProductTourStep(1);
-    else if (productTourStep === 1) {
-      navigate("growth");
-      setProductTourStep(2);
-    } else finishProductTour();
-  }
 
   useEffect(() => {
     if (!user || !pushSupported) return;
@@ -2647,6 +2845,8 @@ function WorkspaceApp({ authClient, client }) {
 
   function navigate(nextPage) {
     setPage(nextPage);
+    if (nextPage !== "inbox") setInboxInitialMode("direct");
+    if (productTourStep === 3 && nextPage === "growth") setProductTourStep(4);
     setMenuOpen(false);
     setChatMobileOpen(false);
     if (nextPage === "badges")
@@ -2713,7 +2913,17 @@ function WorkspaceApp({ authClient, client }) {
         return;
       }
 
-      const payload = { name, email, password };
+      const legalAccepted = form.get("acceptLegal") === "on";
+      if (screen === "signup" && !legalAccepted) {
+        throw new Error("Please agree to the Terms and confirm your age before creating an account.");
+      }
+      const payload = {
+        name,
+        email,
+        password,
+        legalVersion: LEGAL_VERSION,
+        legalAcceptedAt: new Date().toISOString(),
+      };
       const response =
         screen === "signup"
           ? await authClient.signUp.email(payload)
@@ -2774,10 +2984,15 @@ function WorkspaceApp({ authClient, client }) {
     }
   }
 
-  async function submitGoogleAuth() {
+  async function submitGoogleAuth(legalAccepted = false) {
     setAuthError("");
+    if (!legalAccepted) {
+      setAuthError("Please accept the Terms and confirm your age before continuing with Google.");
+      return;
+    }
     setAuthBusy(true);
     try {
+      localStorage.setItem("kinda:pending-legal-acceptance", JSON.stringify({ version: LEGAL_VERSION, acceptedAt: new Date().toISOString() }));
       const response = await authClient.signIn.social({
         provider: "google",
         callbackURL: window.location.href,
@@ -2787,6 +3002,7 @@ function WorkspaceApp({ authClient, client }) {
           response.error.message || "Could not sign in with Google.",
         );
     } catch (error) {
+      localStorage.removeItem("kinda:pending-legal-acceptance");
       setAuthError(error.message || "Could not sign in with Google.");
       setAuthBusy(false);
     }
@@ -2826,7 +3042,9 @@ function WorkspaceApp({ authClient, client }) {
       return;
     }
     const editing = taskDialog?.task;
-    setTaskDialog(null);
+    const guidedTourCreation = productTourStep === 2 && !editing;
+    if (guidedTourCreation) setTaskTourSaving(true);
+    else setTaskDialog(null);
     if (editing) {
       const { tzOffset, ...rest } = body;
       const patch = { ...rest, movedFrom: movedFromFor(editing, rest.dueDate) };
@@ -2873,8 +3091,14 @@ function WorkspaceApp({ authClient, client }) {
         body: JSON.stringify(body),
       });
       settleOps([opId], created);
-      setKindleCreated({ key: Date.now(), pose: pickPose() });
-      playKindleMoment("taskAdded");
+      if (guidedTourCreation) {
+        setTaskTourSaving(false);
+        setTaskDialog(null);
+        setProductTourStep(3);
+      } else {
+        setKindleCreated({ key: Date.now(), pose: pickPose() });
+        playKindleMoment("taskAdded");
+      }
       syncCircleTask(draft, true);
       syncCircleTask(created);
       refreshTasks().catch((error) => notify(error.message));
@@ -2885,6 +3109,7 @@ function WorkspaceApp({ authClient, client }) {
       syncCircleTask(draft, true);
       refreshTasks().catch(() => {});
       refreshCircleGoals(draft.groupIds).catch(() => {});
+      if (guidedTourCreation) setTaskTourSaving(false);
       notify(error.message);
     }
   }
@@ -3807,7 +4032,7 @@ function WorkspaceApp({ authClient, client }) {
           <nav className="side-nav" aria-label="Main navigation">
             {[
               ["Plan", ["home", "tasks", "weekly", "growth"]],
-              ["Together", ["circles", "chat", "activity"]],
+              ["Together", ["friends", "inbox", "circles", "activity"]],
               ["You", ["profile", "badges", "settings"]],
             ].map(([heading, ids]) => (
               <div className="nav-group" key={heading}>
@@ -3820,6 +4045,7 @@ function WorkspaceApp({ authClient, client }) {
                     <button
                       key={id}
                       className={`nav-item ${page === id ? "active" : ""}`}
+                      data-tour={id === "growth" ? "growth-nav" : undefined}
                       aria-current={page === id ? "page" : undefined}
                       onClick={() => navigate(id)}
                       title={label}
@@ -3906,6 +4132,7 @@ function WorkspaceApp({ authClient, client }) {
           <header className="mobile-topbar">
             <button
               className="menu-button"
+              data-tour="mobile-menu"
               onClick={() => setMenuOpen(true)}
               aria-label="Open menu"
             >
@@ -3926,10 +4153,11 @@ function WorkspaceApp({ authClient, client }) {
               onClose={closeWhatsNew}
               onTry={() => {
                 closeWhatsNew();
-                navigate("growth");
+                setShowLegalDemo(true);
               }}
             />
           )}
+          {showLegalDemo && <LegalChangesDemo onClose={() => setShowLegalDemo(false)} />}
           {page === "home" && (
             <HomePage
               onDelete={removeTask}
@@ -3948,7 +4176,10 @@ function WorkspaceApp({ authClient, client }) {
               onSelectLeaderboardGroup={setLeaderboardGroupId}
               activity={activity.slice(0, 4)}
               groups={viewGroups}
-              onCreate={(dueDate) => setTaskDialog({ task: null, dueDate })}
+              onCreate={(dueDate) => {
+                setTaskDialog({ task: null, dueDate });
+                if (productTourStep === 0) setProductTourStep(1);
+              }}
               onEdit={editTask}
               onComplete={completeTask}
               onTimer={timerTask}
@@ -3997,6 +4228,60 @@ function WorkspaceApp({ authClient, client }) {
               onDelete={removeTask}
             />
           )}
+          {page === "friends" && (
+            <FriendsPage
+              friends={friends}
+              groups={viewGroups}
+              activity={activity}
+              user={user}
+              query={friendSearch}
+              setQuery={setFriendSearch}
+              results={searchResults}
+              searchLoading={friendSearchLoading}
+              requestApi={api}
+              onAdd={addFriend}
+              onRequestsChanged={async () => {
+                await Promise.all([loadWorkspace(), loadActivity()]);
+              }}
+              onOpen={openFriend}
+              onShareTask={(friend) => setTaskDialog({ task: null, sharedWith: [friend.id] })}
+              onOpenCircles={() => navigate("circles")}
+              onReact={reactToActivity}
+              onNotify={notify}
+            />
+          )}
+          {page === "inbox" && (
+            <InboxPage
+              api={api}
+              client={client}
+              friends={friends}
+              user={user}
+              onNotify={notify}
+              initialMode={inboxInitialMode}
+              circleChat={{
+                groups,
+                activeGroup,
+                user,
+                setActiveGroup: (group) => { setActiveGroup(group); setChatMobileOpen(true); },
+                messages,
+                value: newMessage,
+                setValue: setNewMessage,
+                onSend: sendMessage,
+                sending: sendingMessage,
+                mobileOpen: chatMobileOpen,
+                onMobileBack: () => setChatMobileOpen(false),
+                onInvite: () => setCircleDialog(true),
+                typingNames: (typingByGroup[activeGroup?.id] || []).filter((row) => Date.now() - row.receivedAt < 5000).map((row) => row.name),
+                replyTo,
+                onReply: setReplyTo,
+                onCancelReply: () => setReplyTo(null),
+                onEdit: editMessage,
+                onDelete: deleteMessage,
+                onTyping: handleTyping,
+                dividerTime: chatDivider && chatDivider.groupId === activeGroup?.id ? chatDivider.time : null,
+              }}
+            />
+          )}
           {page === "circles" && (
             <CirclesPage
               groups={viewGroups}
@@ -4035,7 +4320,8 @@ function WorkspaceApp({ authClient, client }) {
                   groupIds: activeGroup ? [activeGroup.id] : [],
                 })
               }
-              onOpenChat={() => navigate("chat")}
+              onOpenChat={() => { setInboxInitialMode("circles"); navigate("inbox"); setChatMobileOpen(true); }}
+              onOpenInbox={() => { setInboxInitialMode("direct"); navigate("inbox"); }}
               challengeApi={challengeApi}
               onChallengeChanged={() => refreshTasks().catch(() => {})}
               onWarrior={setWarrior}
@@ -4107,6 +4393,7 @@ function WorkspaceApp({ authClient, client }) {
                 onCompleteTask={(task) => completeTask(task, true)}
                 onStartTask={(task) => timerTask(task, "start")}
                 onCreateTask={(title) => setTaskDialog({ task: null, dueDate: localDate(), initialTitle: title })}
+                onTourComplete={productTourStep === 4 ? finishProductTour : undefined}
                 api={api}
               />
             </React.Suspense>
@@ -4167,11 +4454,18 @@ function WorkspaceApp({ authClient, client }) {
             task={taskDialog.task}
             initialDueDate={taskDialog.dueDate}
             initialTitle={taskDialog.initialTitle}
+            tourStep={productTourStep}
+            saveBusy={taskTourSaving}
+            onTourTitleEntered={() => setProductTourStep(2)}
             groups={groups}
             friends={friends}
             initialGroupIds={taskDialog.groupIds}
             initialSharedWith={taskDialog.sharedWith}
-            onClose={() => setTaskDialog(null)}
+            onClose={() => {
+              if (taskTourSaving) return;
+              setTaskDialog(null);
+              if (productTourStep === 1 || productTourStep === 2) setProductTourStep(0);
+            }}
             onSave={saveTask}
           />
         )}
@@ -4247,7 +4541,7 @@ function WorkspaceApp({ authClient, client }) {
               if (target.kind === "chat") {
                 const group = groups.find((item) => item.id === target.groupId);
                 if (group) setActiveGroup(group);
-                navigate("chat");
+                navigate("inbox");
                 setChatMobileOpen(true);
               } else navigate("activity");
             }}
@@ -4309,11 +4603,12 @@ function WorkspaceApp({ authClient, client }) {
             }}
           />
         )}
-        {productTourStep >= 0 && !reminderQueue[0] && !taskDialog && (
+        {productTourStep >= 0 && !reminderQueue[0] && (
           <ProductTour
             stepIndex={productTourStep}
-            onNext={advanceProductTour}
             onSkip={finishProductTour}
+            menuOpen={menuOpen}
+            taskTourSaving={taskTourSaving}
           />
         )}
         {kindleToast && !celebrationType && !kindleCheer && !kindleCreated && (
@@ -5936,7 +6231,474 @@ function EmptyTasks({
 }
 
 //#endregion Home and tasks
-//#region Circles and activity
+//#region Friends, circles and activity
+function InboxPage({ api, client, friends = [], user, onNotify, circleChat, initialMode = "direct" }) {
+  const [conversations, setConversations] = useState([]);
+  const [activeId, setActiveId] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [messagesLoading, setMessagesLoading] = useState(false);
+  const [friendStreaks, setFriendStreaks] = useState([]);
+  const [value, setValue] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [sending, setSending] = useState(false);
+  const [typingNames, setTypingNames] = useState([]);
+  const [mode, setMode] = useState(initialMode);
+  const [inboxSearch, setInboxSearch] = useState("");
+  const channelRef = useRef(null);
+  const typingTimerRef = useRef(null);
+  const messageLoadRef = useRef(0);
+  const optimisticConversationIdsRef = useRef(new Set());
+
+  const loadFriendStreaks = useCallback(async () => {
+    const rows = await api("/friendship-streaks", { cache: "no-store" });
+    setFriendStreaks(Array.isArray(rows) ? rows : []);
+  }, [api]);
+
+  const active = conversations.find((item) => item.id === activeId) || null;
+  const visibleConversations = conversations.filter((item) =>
+    `${item.person?.name || ""} ${item.person?.username || ""} ${item.lastMessage?.content || ""}`
+      .toLowerCase().includes(inboxSearch.trim().toLowerCase()),
+  );
+  const visibleFriends = friends.filter((friend) =>
+    `${friend.name || ""} ${friend.username || ""}`
+      .toLowerCase().includes(inboxSearch.trim().toLowerCase()),
+  );
+
+  const loadInbox = useCallback(async () => {
+    const rows = await api("/inbox", { cache: "no-store" });
+    const rowIds = new Set(rows.map((row) => row.id));
+    optimisticConversationIdsRef.current.forEach((id) => {
+      if (rowIds.has(id)) optimisticConversationIdsRef.current.delete(id);
+    });
+    setConversations((current) => {
+      const optimisticRows = current.filter((item) => item.optimistic && !rows.some((row) => row.id === item.id));
+      return [...rows, ...optimisticRows];
+    });
+    if (activeId && !rowIds.has(activeId) && !optimisticConversationIdsRef.current.has(activeId)) setActiveId("");
+  }, [api, activeId]);
+
+  const loadMessages = useCallback(async (conversationId) => {
+    if (!conversationId) return;
+    const requestId = ++messageLoadRef.current;
+    setMessagesLoading(true);
+    try {
+      const rows = await api(`/conversations/${conversationId}/messages`, { cache: "no-store" });
+      if (requestId !== messageLoadRef.current) return;
+      setMessages(Array.isArray(rows) ? rows : []);
+      api(`/conversations/${conversationId}/read`, { method: "POST", body: "{}" }).catch(() => {});
+      setConversations((current) => current.map((item) => item.id === conversationId ? { ...item, unread: false } : item));
+    } finally {
+      if (requestId === messageLoadRef.current) setMessagesLoading(false);
+    }
+  }, [api]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    loadInbox().catch((error) => {
+      if (!cancelled) onNotify?.(error.message || "Could not load your inbox.");
+    }).finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [loadInbox]);
+
+  useEffect(() => {
+    loadFriendStreaks().catch((error) => onNotify?.(error.message || "Could not load friendship streaks."));
+  }, [loadFriendStreaks, onNotify]);
+
+  useEffect(() => {
+    if (!activeId) { messageLoadRef.current += 1; setMessages([]); setMessagesLoading(false); return; }
+    setMessages([]);
+    loadMessages(activeId).catch((error) => onNotify?.(error.message || "Could not load this conversation."));
+  }, [activeId, loadMessages]);
+
+  useEffect(() => {
+    if (!client || !user?.id) return undefined;
+    const channel = client.channel(`direct-inbox:${user.id}`)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "direct_messages" }, (payload) => {
+        loadInbox().catch(() => {});
+        loadFriendStreaks().catch(() => {});
+        if (activeId && payload.new?.conversation_id === activeId) loadMessages(activeId).catch(() => {});
+      })
+      .subscribe();
+    return () => { client.removeChannel(channel); };
+  }, [client, user?.id, activeId, loadInbox, loadMessages, loadFriendStreaks]);
+
+  useEffect(() => {
+    if (!client || !activeId || !user?.id) return undefined;
+    const channel = client.channel(`direct:${activeId}`, { config: { presence: { key: user.id } } });
+    channelRef.current = channel;
+    const refreshTyping = () => {
+      const state = channel.presenceState();
+      const names = Object.values(state).flat().filter((presence) => presence.userId !== user.id && presence.typing).map((presence) => presence.name).filter(Boolean);
+      setTypingNames([...new Set(names)]);
+    };
+    channel
+      .on("presence", { event: "sync" }, refreshTyping)
+      .on("presence", { event: "join" }, refreshTyping)
+      .on("presence", { event: "leave" }, refreshTyping)
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") channel.track({ userId: user.id, name: user.name || "Your friend", typing: false }).catch(() => {});
+      });
+    return () => {
+      if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
+      channelRef.current = null;
+      setTypingNames([]);
+      client.removeChannel(channel);
+    };
+  }, [client, activeId, user?.id, user?.name]);
+
+  function handleComposerChange(event) {
+    const nextValue = event.target.value;
+    setValue(nextValue);
+    const channel = channelRef.current;
+    if (!channel || !user?.id) return;
+    channel.track({ userId: user.id, name: user.name || "Your friend", typing: Boolean(nextValue.trim()) }).catch(() => {});
+    if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
+    typingTimerRef.current = window.setTimeout(() => {
+      channel.track({ userId: user.id, name: user.name || "Your friend", typing: false }).catch(() => {});
+    }, 1800);
+  }
+
+  async function startConversation(friend) {
+    try {
+      const conversation = await api("/conversations", {
+        method: "POST",
+        body: JSON.stringify({ friendId: friend.id }),
+      });
+      optimisticConversationIdsRef.current.add(conversation.id);
+      setConversations((current) => [
+        { ...conversation, person: friend, lastMessage: null, unread: false, optimistic: true },
+        ...current.filter((item) => item.id !== conversation.id),
+      ]);
+      setActiveId(conversation.id);
+      loadInbox().catch(() => {});
+    } catch (error) { onNotify?.(error.message || "Could not start this conversation."); }
+  }
+
+  async function sendMessage(event) {
+    event.preventDefault();
+    const content = value.trim();
+    if (!content || !activeId || sending) return;
+    setSending(true);
+    try {
+      const message = await api(`/conversations/${activeId}/messages`, {
+        method: "POST",
+        body: JSON.stringify({ content }),
+      });
+      setMessages((current) => [...current, message]);
+      setValue("");
+      await loadInbox();
+    } catch (error) { onNotify?.(error.message || "Could not send the message."); }
+    finally { setSending(false); }
+  }
+
+  async function toggleReaction(message, emoji) {
+    const mine = (message.reactions || []).some((reaction) => reaction.user_id === user?.id && reaction.emoji === emoji);
+    try {
+      await api(`/direct-messages/${message.id}/reactions${mine ? `?emoji=${encodeURIComponent(emoji)}` : ""}`, {
+        method: mine ? "DELETE" : "POST",
+        body: mine ? undefined : JSON.stringify({ emoji }),
+      });
+      await loadMessages(activeId);
+    } catch (error) { onNotify?.(error.message || "Could not update the reaction."); }
+  }
+
+  function streakWith(personId) {
+    return friendStreaks.find((streak) => streak.status === "active" &&
+      (streak.members || []).some((member) => member.user_id === personId && member.status === "accepted"));
+  }
+
+  return (
+    <div className="page-content inbox-page">
+      <div className={`message-mode-tabs ${mode === "circles" ? "circles-active" : "direct-active"}`} role="tablist" aria-label="Message type">
+        <button role="tab" aria-selected={mode === "direct"} className={mode === "direct" ? "active" : ""} onClick={() => { setMode("direct"); circleChat?.onMobileBack?.(); }}>Direct</button>
+        <button
+          role="tab"
+          aria-selected={mode === "circles"}
+          className={mode === "circles" ? "active" : ""}
+          onClick={() => {
+            setMode("circles");
+            circleChat?.onMobileBack?.();
+          }}
+        >
+          Circles
+        </button>
+      </div>
+      {mode === "circles" && circleChat ? <div className="unified-circle-chat"><ChatPage {...circleChat} /></div> : null}
+      <div className={`inbox-direct-view ${mode === "direct" || !circleChat ? "is-active" : "is-hidden"}`}>
+      {mode === "direct" || !circleChat ? <>
+      <header className="inbox-head"><h1>Messages</h1></header>
+      <div className={`inbox-layout ${activeId ? "has-active" : ""}`}>
+        <aside className="inbox-list" aria-label="Conversations">
+          <div className="inbox-list-title"><h2>Conversations</h2><span>{conversations.length}</span></div>
+          <label className="inbox-search"><Search size={16} aria-hidden="true" /><input type="search" value={inboxSearch} onChange={(event) => setInboxSearch(event.target.value)} placeholder="Search messages or people" aria-label="Search messages or people" /></label>
+          {loading ? <p className="quiet-empty">Loading conversations…</p> : visibleConversations.length ? visibleConversations.map((conversation) => {
+            const streak = streakWith(conversation.person.id);
+            return <button className={`inbox-conversation ${activeId === conversation.id ? "selected" : ""}`} key={conversation.id} onClick={() => setActiveId(conversation.id)}>
+              <Avatar name={conversation.person.name} avatar={conversation.person.avatar} />
+              <span><b>{conversation.person.name}</b><small>{conversation.lastMessage?.type === "streak" ? "You both kept a streak 🔥" : conversation.lastMessage?.content || "Start a conversation"}</small></span>
+              {streak && <span className="inbox-streak-pill" aria-label={`${streak.current_days || 0} day friendship streak`}><Flame size={14} aria-hidden="true" />{streak.current_days || 0}</span>}
+              {conversation.unread && <i aria-label="Unread message" />}
+            </button>;
+          }) : <div className="inbox-empty"><p>{conversations.length ? "No chats match your search." : "No private conversations yet."}</p><small>Search for a friend below to start one.</small></div>}
+          {friends.length > 0 && <div className="inbox-friends"><p>{inboxSearch.trim() ? "People" : "Start a new conversation"}</p>{(inboxSearch.trim() ? visibleFriends : visibleFriends.slice(0, 6)).map((friend) => <button key={friend.id} onClick={() => startConversation(friend)}><Avatar name={friend.name} avatar={friend.avatar} /><span><b>{friend.name}</b><small>{friend.username ? `@${friend.username}` : "Friend"}</small></span><Plus size={16} /></button>)}{inboxSearch.trim() && !visibleFriends.length && <small>No friends match that search.</small>}</div>}
+        </aside>
+        <section className="inbox-conversation-panel">
+          {active ? <>
+            <header className="inbox-conversation-head"><button className="mobile-inbox-back" type="button" onClick={() => setActiveId("")} aria-label="Back to conversations"><ArrowLeft size={18} /></button><Avatar name={active.person.name} avatar={active.person.avatar} large /><div><h2>{active.person.name}</h2><p>{active.person.username ? `@${active.person.username}` : "Friend"}</p></div>{streakWith(active.person.id) && <span className="inbox-streak-pill inbox-streak-pill-header" aria-label={`${streakWith(active.person.id).current_days || 0} day friendship streak`}><Flame size={16} aria-hidden="true" />{streakWith(active.person.id).current_days || 0}<small>day streak</small></span>}</header>
+            <div className="inbox-messages" aria-live="polite">
+              {messagesLoading ? <div className="inbox-empty conversation-empty"><MessageCircle size={20} /><p>Opening conversation…</p></div> : messages.length ? messages.map((message) => message.type === "streak" ? <article className="inbox-streak-event" key={message.id}><div className="inbox-streak-celebration"><span className="inbox-streak-flame"><Flame size={20} fill="currentColor" /></span><p>{message.content}</p></div><time>{dateTime(message.createdAt)}</time></article> : <article className={`inbox-message ${message.senderId === user?.id ? "mine" : ""}`} key={message.id}><p>{message.content}</p><div className="inbox-message-reactions">{["❤️", "🔥", "👏", "🎉", "💪"].map((emoji) => { const count = (message.reactions || []).filter((reaction) => reaction.emoji === emoji).length; const mine = (message.reactions || []).some((reaction) => reaction.user_id === user?.id && reaction.emoji === emoji); return count || mine ? <button className={mine ? "active" : ""} key={emoji} onClick={() => toggleReaction(message, emoji)}>{emoji}{count > 1 ? ` ${count}` : ""}</button> : null; })}<button className="add-reaction" aria-label="Add reaction" onClick={() => toggleReaction(message, "❤️")}>+</button></div><time>{dateTime(message.createdAt)}{message.edited ? " · edited" : ""}</time></article>) : <div className="inbox-empty conversation-empty"><h3>Say hello</h3><p>A thoughtful check-in is a good place to start.</p></div>}
+            </div>
+            {typingNames.length > 0 && <p className="inbox-typing" aria-live="polite">{typingNames.join(", ")} {typingNames.length === 1 ? "is" : "are"} typing…</p>}
+            <form className="inbox-composer" onSubmit={sendMessage}><input value={value} onChange={handleComposerChange} placeholder={`Message ${active.person.name}`} maxLength={2000} aria-label={`Message ${active.person.name}`} /><button className="button button-primary" aria-label="Send message" title="Send message" disabled={!value.trim() || sending} type="submit"><Send size={15} /><span>Send</span></button></form>
+          </> : <div className="inbox-empty conversation-empty"><MessageCircle size={24} /><h3>Your private inbox</h3><p>Select a conversation or start one with a friend.</p></div>}
+        </section>
+      </div>
+      </> : null}
+      </div>
+    </div>
+  );
+}
+
+function FriendSelect({ friends = [], value, onChange, label }) {
+  const selected = friends.find((friend) => friend.id === value);
+  const selectedIndex = selected ? friends.indexOf(selected) : 0;
+  return (
+    <label className="growth-field growth-friend-field">
+      <span>{label}</span>
+      <span className={`growth-friend-control${selected ? " has-selection" : ""}`}>
+        {selected ? <Avatar name={selected.name} index={selectedIndex} avatar={selected.avatar} /> : <span className="growth-friend-placeholder-icon"><Users size={18} aria-hidden="true" /></span>}
+        <span className="growth-friend-value">{selected?.name || "Choose a friend"}</span>
+        <ChevronDown size={17} aria-hidden="true" />
+        <select value={value || ""} onChange={(event) => onChange(event.target.value)} aria-label={label}>
+          <option value="">Choose a friend</option>
+          {friends.map((friend) => <option key={friend.id} value={friend.id}>{friend.name}</option>)}
+        </select>
+      </span>
+    </label>
+  );
+}
+
+function FriendsPage({
+  friends = [],
+  groups = [],
+  activity = [],
+  user,
+  query,
+  setQuery,
+  results = [],
+  searchLoading,
+  requestApi,
+  onAdd,
+  onRequestsChanged,
+  onOpen,
+  onShareTask,
+  onOpenCircles,
+  onReact,
+  onNotify,
+}) {
+  const [requests, setRequests] = useState([]);
+  const [busyId, setBusyId] = useState(null);
+  const [streaks, setStreaks] = useState([]);
+  const [sharedGoals, setSharedGoals] = useState([]);
+  const [streakForm, setStreakForm] = useState({ friendId: "", purpose: "General accountability" });
+  const [goalForm, setGoalForm] = useState({ title: "", targetValue: "7", unit: "check-ins", friendIds: [] });
+  const [socialBusy, setSocialBusy] = useState(false);
+  const [friendFilter, setFriendFilter] = useState("");
+
+  useEffect(() => {
+    if (!requestApi || !user?.id) return undefined;
+    let cancelled = false;
+    requestApi("/friend-requests").then((rows) => {
+      if (!cancelled) setRequests(rows);
+    }).catch((error) => {
+      if (!cancelled) onNotify?.(error.message || "Could not load friend requests.");
+    });
+    return () => { cancelled = true; };
+  }, [requestApi, user?.id]);
+
+  const loadSharedGrowth = useCallback(async () => {
+    if (!requestApi || !user?.id) return;
+    const [nextStreaks, nextGoals] = await Promise.all([
+      requestApi("/friendship-streaks"),
+      requestApi("/shared-goals"),
+    ]);
+    setStreaks(nextStreaks || []);
+    setSharedGoals(nextGoals || []);
+  }, [requestApi, user?.id]);
+
+  useEffect(() => {
+    loadSharedGrowth().catch((error) => onNotify?.(error.message || "Could not load shared progress."));
+  }, [loadSharedGrowth, onNotify]);
+
+  async function createStreak(event) {
+    event.preventDefault();
+    if (!streakForm.friendId || socialBusy) return;
+    setSocialBusy(true);
+    try {
+      await requestApi("/friendship-streaks", { method: "POST", body: JSON.stringify({ ...streakForm, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }) });
+      setStreakForm({ friendId: "", purpose: "General accountability" });
+      await loadSharedGrowth();
+      onNotify?.("Friendship streak invitation sent.");
+    } catch (error) { onNotify?.(error.message || "Could not start the friendship streak."); }
+    finally { setSocialBusy(false); }
+  }
+
+  async function updateStreak(streak, action) {
+    setSocialBusy(true);
+    try { await requestApi(`/friendship-streaks/${streak.id}`, { method: "PATCH", body: JSON.stringify({ action }) }); await loadSharedGrowth(); }
+    catch (error) { onNotify?.(error.message || "Could not update the friendship streak."); }
+    finally { setSocialBusy(false); }
+  }
+
+  async function createGoal(event) {
+    event.preventDefault();
+    if (!goalForm.title.trim() || !goalForm.friendIds.length || socialBusy) return;
+    setSocialBusy(true);
+    try { await requestApi("/shared-goals", { method: "POST", body: JSON.stringify({ ...goalForm, targetValue: Number(goalForm.targetValue) }) }); setGoalForm({ title: "", targetValue: "7", unit: "check-ins", friendIds: [] }); await loadSharedGrowth(); onNotify?.("Shared goal created."); }
+    catch (error) { onNotify?.(error.message || "Could not create the shared goal."); }
+    finally { setSocialBusy(false); }
+  }
+
+  async function contribute(goal) {
+    setSocialBusy(true);
+    try { await requestApi(`/shared-goals/${goal.id}/contribute`, { method: "POST", body: JSON.stringify({ amount: 1 }) }); await loadSharedGrowth(); onNotify?.("Your contribution is saved."); }
+    catch (error) { onNotify?.(error.message || "Could not update the shared goal."); }
+    finally { setSocialBusy(false); }
+  }
+
+  async function updateRequest(request, action) {
+    setBusyId(request.id);
+    try {
+      await requestApi(`/friend-requests/${request.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ action }),
+      });
+      setRequests((current) => current.filter((item) => item.id !== request.id));
+      if (action === "accept") await onRequestsChanged?.();
+    } catch (error) {
+      onNotify?.(error.message || "Could not update this request.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function addPerson(person) {
+    try {
+      const result = await onAdd({ friendId: person.id });
+      if (!result?.ok) throw new Error(result?.message || "Could not send the friend request.");
+      setQuery("");
+      await onRequestsChanged?.();
+    } catch (error) {
+      onNotify?.(error.message || "Could not send the friend request.");
+    }
+  }
+
+  const circlePeople = groups.reduce((total, group) =>
+    total + (group.members || []).filter((member) => member.id !== user?.id).length, 0);
+  const recentActivity = activity.slice(0, 5);
+  const visibleFriends = friends.filter((friend) => {
+    const needle = friendFilter.trim().toLocaleLowerCase();
+    return !needle || `${friend.name || ""} ${friend.username || ""}`.toLocaleLowerCase().includes(needle);
+  });
+
+  return (
+    <div className="page-content friends-hub">
+      <header className="friends-hub-head">
+        <div>
+          <h1>Friends</h1>
+          <p>Your people, their progress, and a simple way to keep showing up.</p>
+        </div>
+      </header>
+
+      <div className="friends-hub-grid">
+        <section className="friends-panel shared-growth-panel">
+          <div className="section-title-row"><div><p className="eyebrow">GROWING TOGETHER</p><h2>Shared progress</h2></div><span className="panel-count">{streaks.length + sharedGoals.length}</span></div>
+          <div className="shared-growth-columns">
+            <div>
+              <h3>Friendship streaks</h3>
+              <p className="growth-rule-note">You both complete one task a day to keep your streak going.</p>
+              {streaks.length ? streaks.map((streak) => {
+                const streakDay = new Intl.DateTimeFormat("en-CA", { timeZone: streak.timezone || "UTC" }).format(new Date());
+                const mine = (streak.checkins || []).some((item) => item.user_id === user?.id && item.local_day === streakDay);
+                const accepted = (streak.members || []).every((member) => member.status === "accepted");
+                return <article className="growth-item" key={streak.id}><div><b>{streak.purpose}</b><small>One task each · {mine ? "Your task is done today" : "Waiting for today's task"}</small></div><div className="growth-actions">{streak.status === "pending" && !accepted ? <button className="button button-secondary small-button" disabled={socialBusy} onClick={() => updateStreak(streak, "accept")}>Accept</button> : streak.status === "active" ? <span className="friend-streak-current"><Flame size={15} aria-hidden="true" />{streak.current_days || 0} days</span> : null}{streak.status === "active" && <button className="text-link" disabled={socialBusy} onClick={() => updateStreak(streak, "pause")}>Pause</button>}</div></article>;
+              }) : <p className="quiet-empty">No shared streaks yet.</p>}
+              {friends.length > 0 && <details className="growth-start"><summary>Start a friendship streak</summary><p className="growth-rule-note">Any completed task counts as your daily check-in.</p><form className="inline-growth-form" onSubmit={createStreak}><FriendSelect friends={friends} value={streakForm.friendId} onChange={(friendId) => setStreakForm((current) => ({ ...current, friendId }))} label="Choose a friend for this streak" /><button className="button button-secondary small-button" disabled={!streakForm.friendId || socialBusy}>Invite</button></form></details>}
+            </div>
+            <div>
+              <h3>Shared goals</h3>
+              {sharedGoals.length ? sharedGoals.map((goal) => <article className="growth-item" key={goal.id}><div><b>{goal.title}</b><small>{goal.current_value} / {goal.target_value} {goal.unit} · {goal.status}</small></div><button className="button button-primary small-button" disabled={socialBusy || goal.status === "completed"} onClick={() => contribute(goal)}>+1</button></article>) : <p className="quiet-empty">No shared goals yet.</p>}
+              {friends.length > 0 && <details className="growth-start"><summary>Start a shared goal</summary><form className="inline-growth-form" onSubmit={createGoal}><label className="growth-field"><span>Goal name</span><input type="text" value={goalForm.title} onChange={(event) => setGoalForm((current) => ({ ...current, title: event.target.value }))} placeholder="New shared goal" aria-label="Shared goal title" maxLength={160} /></label><label className="growth-field growth-target-field"><span>Target</span><input type="number" min="1" value={goalForm.targetValue} onChange={(event) => setGoalForm((current) => ({ ...current, targetValue: event.target.value }))} aria-label="Goal target" /></label><FriendSelect friends={friends} value={goalForm.friendIds[0] || ""} onChange={(friendId) => setGoalForm((current) => ({ ...current, friendIds: friendId ? [friendId] : [] }))} label="Choose a friend for this goal" /><button className="button button-secondary small-button" disabled={!goalForm.title.trim() || !goalForm.friendIds.length || socialBusy}>Create</button></form></details>}
+            </div>
+          </div>
+        </section>
+        <section className="friends-panel friends-list-panel">
+          <div className="section-title-row">
+            <div><p className="eyebrow">YOUR PEOPLE</p><h2>Friends</h2></div>
+            <span className="panel-count">{friends.length} {friends.length === 1 ? "person" : "people"}</span>
+          </div>
+          <label className="people-search friends-search friends-list-search">
+            <Search size={17} aria-hidden="true" />
+            <input type="search" value={friendFilter} onChange={(event) => setFriendFilter(event.target.value)} placeholder="Search your friends" aria-label="Search your friends" />
+            {friendFilter && <button type="button" className="friends-clear-search" onClick={() => setFriendFilter("")} aria-label="Clear friend search">×</button>}
+          </label>
+          <div className="friend-hub-rows">
+            {visibleFriends.length ? visibleFriends.map((friend, index) => (
+              <div className="friend-hub-row" key={friend.id}>
+                <Avatar name={friend.name} index={index} avatar={friend.avatar} />
+                <button className="friend-hub-person" onClick={() => onOpen(friend)}><b>{friend.name}</b><small>{friend.username ? `@${friend.username}` : "Friend"}</small></button>
+                <button className="button button-secondary small-button" onClick={() => onShareTask(friend)}>Share a task</button>
+              </div>
+            )) : friends.length ? <div className="friends-empty compact"><h3>No friends match that search</h3><p>Try another name or username.</p></div> : <div className="friends-empty"><h3>Your people will appear here</h3><p>Search for someone below to connect and share progress together.</p></div>}
+          </div>
+          <div className="friend-search-details">
+            <div className="friend-discovery-heading"><div><p className="eyebrow">GROW YOUR CIRCLE</p><h3>Find someone new</h3></div></div>
+            <label className="people-search friends-search">
+              <Search size={17} aria-hidden="true" />
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search by name or @username"
+                aria-label="Find someone by name or username"
+              />
+            </label>
+            {!query.trim() && <p className="friend-search-hint">Search by name or @username to find people on Kinda.</p>}
+            {query.trim().length >= 2 && (
+              <div className="friends-search-results" aria-live="polite">
+                {searchLoading ? <p className="quiet-empty">Looking for people…</p> : results.length ? results.map((person, index) => (
+                  <div className="friend-hub-row" key={person.id}>
+                    <Avatar name={person.name} index={index} avatar={person.avatar} />
+                    <span><b>{person.name}</b><small>{person.username ? `@${person.username}` : "Kinda member"}</small></span>
+                    {person.isFriend ? <span className="people-request-status">Connected</span> : person.requestStatus ? <span className="people-request-status">Request {person.requestStatus}</span> : <button className="button button-secondary small-button" onClick={() => addPerson(person)}><Plus size={13} /> Add</button>}
+                  </div>
+                )) : <p className="quiet-empty">No people found for “{query.trim()}”.</p>}
+              </div>
+            )}
+          </div>
+        </section>
+
+        <section className="friends-panel requests-panel">
+          <div className="section-title-row"><div><p className="eyebrow">CONNECTIONS</p><h2>Friend requests</h2></div><span className="panel-count">{requests.length}</span></div>
+          {requests.length ? requests.map((request) => (
+            <div className="friend-hub-row" key={request.id}>
+              <Avatar name={request.person?.name || "Kinda member"} index={0} avatar={request.person?.avatar} />
+              <span><b>{request.person?.name || "Kinda member"}</b><small>{request.direction === "received" ? "Wants to grow together" : "Waiting for approval"}</small></span>
+              {request.direction === "received" ? <div className="friend-request-actions"><button className="button button-primary small-button" disabled={busyId === request.id} onClick={() => updateRequest(request, "accept")}>Accept</button><button className="text-link" disabled={busyId === request.id} onClick={() => updateRequest(request, "decline")}>Decline</button></div> : <button className="text-link" disabled={busyId === request.id} onClick={() => updateRequest(request, "cancel")}>Cancel</button>}
+            </div>
+          )) : <div className="friends-empty compact"><h3>No open requests</h3><p>New connections will show up here.</p></div>}
+        </section>
+
+        <section className="friends-panel moments-panel">
+          <div className="section-title-row"><div><p className="eyebrow">RECENT MOMENTS</p><h2>What your people are doing</h2></div></div>
+          {recentActivity.length ? <ActivityList items={recentActivity} userId={user?.id} onReact={onReact} compact /> : <div className="friends-empty compact"><h3>Your shared progress starts here</h3><p>When friends share a task update, it will appear in this space.</p></div>}
+        </section>
+      </div>
+    </div>
+  );
+}
+
 function CirclesPage({
   groups,
   activeGroup,
@@ -5963,6 +6725,7 @@ function CirclesPage({
   onCopyInvite,
   onCreateTask,
   onOpenChat,
+  onOpenInbox,
   recap,
   onNudge,
   onRevokeInvite,
@@ -6146,11 +6909,23 @@ function CirclesPage({
             <p>{profile.bio || "Keeping things moving, one task at a time."}</p>
             <small>{profile.friendCount} friends</small>
           </div>
+          <div className="friend-profile-actions">
+            <button className="button button-primary small-button" onClick={() => { onCloseProfile(); onOpenInbox?.(); }}><MessageCircle size={14} /> Open messages</button>
+            <button className="button button-secondary small-button" onClick={async () => { try { await requestApi("/encouragements", { method: "POST", body: JSON.stringify({ recipientId: profile.id, kind: "keep_going" }) }); onNotify?.("Encouragement sent."); } catch (error) { onNotify?.(error.message || "Could not send encouragement."); } }}><Heart size={14} /> Encourage</button>
+          </div>
+        </section>
+        <section className="profile-shared friend-growth-profile">
+          <div className="section-title-row"><div><p className="eyebrow">GROWING TOGETHER</p><h2>Shared progress</h2></div></div>
+          <div className="friend-profile-grid">
+            <div><h3>Streaks</h3>{profile.sharedStreaks?.length ? profile.sharedStreaks.map((streak) => <p key={streak.id}><b>{streak.purpose}</b><small>{streak.activity} · {streak.status}</small></p>) : <p className="quiet-empty">No shared streaks yet.</p>}</div>
+            <div><h3>Goals</h3>{profile.sharedGoals?.length ? profile.sharedGoals.map((goal) => <p key={goal.id}><b>{goal.title}</b><small>{goal.current_value} / {goal.target_value} {goal.unit}</small></p>) : <p className="quiet-empty">No shared goals yet.</p>}</div>
+            <div><h3>Milestones</h3>{profile.milestones?.length ? profile.milestones.slice(0, 5).map((milestone) => <p key={milestone.id}><b>{milestone.kind.replaceAll("_", " ")}</b><small>{dateTime(milestone.achieved_at)}</small></p>) : <p className="quiet-empty">Your first shared milestone is waiting.</p>}</div>
+          </div>
         </section>
         <section className="profile-shared">
           <div className="section-title-row">
             <div>
-              <p className="eyebrow">LEGACY FRIEND SHARES</p>
+              <p className="eyebrow">FRIEND-SHARED PROGRESS</p>
               <h2>Tasks</h2>
             </div>
           </div>
@@ -7369,7 +8144,7 @@ function EmojiPicker({ onPick }) {
 //#endregion Circles and activity
 //#region Chat, profile, and settings
 function ChatPage({
-  groups,
+  groups = [],
   activeGroup,
   setActiveGroup,
   messages,
@@ -7395,8 +8170,14 @@ function ChatPage({
   const composeRef = useRef(null);
   const messagesRef = useRef(null);
   const stickRef = useRef(true);
-  const chatGroup = mobileOpen ? activeGroup : null;
-  const lastMessage = messages[messages.length - 1];
+  const chatGroup = activeGroup;
+  const chatGroups = Array.isArray(groups)
+    ? groups.filter((group) => group && group.id)
+    : [];
+  const chatMessages = Array.isArray(messages)
+    ? messages.filter((message) => message && message.id)
+    : [];
+  const lastMessage = chatMessages[chatMessages.length - 1];
   // Opening a chat (or switching circles) jumps straight to the newest message; after that the view only follows
   // new messages while you are already near the bottom, or when the new message is yours.
   useLayoutEffect(() => {
@@ -7404,7 +8185,7 @@ function ChatPage({
   }, [chatGroup?.id, mobileOpen]);
   useLayoutEffect(() => {
     const node = messagesRef.current;
-    if (!node || !(stickRef.current || lastMessage?.senderId === user.id))
+    if (!node || !(stickRef.current || lastMessage?.senderId === user?.id))
       return undefined;
     node.scrollTop = node.scrollHeight;
     const frame = window.requestAnimationFrame(() => {
@@ -7412,7 +8193,7 @@ function ChatPage({
     });
     return () => window.cancelAnimationFrame(frame);
   }, [
-    messages.length,
+    chatMessages.length,
     lastMessage?.id,
     chatGroup?.id,
     mobileOpen,
@@ -7446,9 +8227,9 @@ function ChatPage({
   const dividerIndex =
     dividerTime === null || dividerTime === undefined
       ? -1
-      : messages.findIndex(
+      : chatMessages.findIndex(
           (message) =>
-            message.senderId !== user.id && message.createdAt > dividerTime,
+            message.senderId !== user?.id && message.createdAt > dividerTime,
         );
   const members = chatGroup?.members || [];
   const mentionMatch = value.match(/(^|\s)@([^\s@]*)$/);
@@ -7456,7 +8237,8 @@ function ChatPage({
     ? members
         .filter(
           (member) =>
-            member.id !== user.id &&
+            member?.id !== user?.id &&
+            member?.name &&
             member.name.toLowerCase().includes(mentionMatch[2].toLowerCase()),
         )
         .slice(0, 5)
@@ -7470,7 +8252,7 @@ function ChatPage({
           description="Pick a circle to open its conversation."
         />
       )}
-      <div className={`chat-layout ${chatGroup ? "chat-open" : "chat-picker"}`}>
+      <div className={`chat-layout ${chatGroup ? "chat-selected" : "chat-picker"} ${mobileOpen ? "chat-open" : ""}`}>
         <aside className="conversation-list">
           <div className="conversation-heading">
             <h2>Your circles</h2>
@@ -7482,8 +8264,8 @@ function ChatPage({
               <Plus size={16} />
             </button>
           </div>
-          {groups.length ? (
-            groups.map((group, index) => (
+          {chatGroups.length ? (
+            chatGroups.map((group, index) => (
               <button
                 key={group.id}
                 className={`conversation-item ${chatGroup?.id === group.id ? "selected" : ""}`}
@@ -7525,10 +8307,11 @@ function ChatPage({
                 ref={messagesRef}
                 onScroll={onMessagesScroll}
               >
-                {messages.length ? (
-                  messages.map((message, index) => {
-                    const mine = message.senderId === user.id;
-                    const previous = messages[index - 1];
+                {chatMessages.length ? (
+                chatMessages.map((message, index) => {
+                    if (!message || typeof message !== "object" || !message.id) return null;
+                    const mine = message.senderId === user?.id;
+                    const previous = chatMessages[index - 1];
                     const grouped =
                       previous &&
                       previous.senderId === message.senderId &&
@@ -7537,7 +8320,7 @@ function ChatPage({
                         Date.parse(previous.createdAt) <
                         5 * 60 * 1000;
                     const mentionsMe = (message.mentions || []).includes(
-                      user.id,
+                      user?.id,
                     );
                     return (
                       <React.Fragment key={message.id}>
@@ -7604,7 +8387,7 @@ function ChatPage({
                                   {renderMessageContent(
                                     message.content,
                                     members,
-                                    user.id,
+                                    user?.id,
                                   )}
                                 </p>
                               )}
@@ -7648,7 +8431,8 @@ function ChatPage({
                 ) : (
                   <div className="chat-empty">
                     <MessageCircle size={22} />
-                    <h3>No messages yet</h3>
+                    <h3>Start the conversation</h3>
+                    <p>Say hello or share a small win with your circle.</p>
                   </div>
                 )}
               </div>
@@ -8002,6 +8786,13 @@ function SettingsPage({
     lastError: null,
   });
   const [integrationBusy, setIntegrationBusy] = useState(false);
+  const [notificationPreferences, setNotificationPreferences] = useState({
+    direct_messages: true,
+    friendship_streaks: true,
+    shared_goals: true,
+    encouragements: true,
+    activity: true,
+  });
   const calendarSite = import.meta.env.VITE_SUPABASE_URL?.trim().replace(
     /\/+$/,
     "",
@@ -8017,12 +8808,14 @@ function SettingsPage({
       api("/calendar/feed"),
       api("/telegram/status"),
       api("/google-calendar/status"),
+      api("/notification-preferences"),
     ])
-      .then(([feed, linked, google]) => {
+      .then(([feed, linked, google, preferences]) => {
         if (!cancelled) {
           setCalendarToken(feed?.token || "");
           setTelegramLinked(linked);
           setGoogleCalendar(google);
+          setNotificationPreferences((current) => ({ ...current, ...(preferences || {}) }));
         }
       })
       .catch((error) => {
@@ -8032,6 +8825,13 @@ function SettingsPage({
       cancelled = true;
     };
   }, [api]);
+
+  async function toggleNotificationPreference(key) {
+    const next = { ...notificationPreferences, [key]: !notificationPreferences[key] };
+    setNotificationPreferences(next);
+    try { await api("/notification-preferences", { method: "PATCH", body: JSON.stringify({ [key]: next[key] }) }); }
+    catch (error) { setNotificationPreferences(notificationPreferences); onError(error.message || "Could not update notification preferences."); }
+  }
 
   async function connectGoogleCalendar() {
     setIntegrationBusy(true);
@@ -8459,6 +9259,12 @@ function SettingsPage({
             </button>
           )}
         </div>
+        {[["direct_messages", "Direct messages", "New private messages from friends."], ["friendship_streaks", "Friendship streaks", "Invites, check-ins, and shared streak milestones."], ["shared_goals", "Shared goals", "Invitations and progress on goals you share."], ["encouragements", "Encouragement", "Quick notes and appreciation from friends."], ["activity", "Friend activity", "Meaningful progress updates from your friends."]].map(([key, label, description]) => (
+          <div className="settings-row" key={key}>
+            <span><b>{label}</b><small>{description}</small></span>
+            <button className="button button-secondary small-button" type="button" role="switch" aria-checked={notificationPreferences[key]} onClick={() => toggleNotificationPreference(key)}>{notificationPreferences[key] ? "On" : "Off"}</button>
+          </div>
+        ))}
       </section>
       <section className="settings-section">
         <p className="eyebrow">YOUR DATA</p>
@@ -8474,6 +9280,13 @@ function SettingsPage({
           <a className="button button-secondary small-button" href="/help.html">
             Read guide
           </a>
+        </div>
+        <div className="settings-row">
+          <span><b>Legal information</b><small>Terms, Privacy Notice, community rules, and cookie choices.</small></span>
+          <div className="settings-legal-actions">
+            <a className="button button-secondary small-button" href="/legal.html">Read</a>
+            <button className="button button-secondary small-button" type="button" onClick={() => window.dispatchEvent(new Event("kinda:show-cookie-settings"))}>Cookie choices</button>
+          </div>
         </div>
         <div className="settings-row">
           <span>
@@ -8845,7 +9658,7 @@ function TaskDateField({ value, onChange }) {
   );
 }
 
-function TaskDialog({ task, initialDueDate, initialTitle = "", groups, friends = [], initialGroupIds = [], initialSharedWith = [], onClose, onSave }) {
+function TaskDialog({ task, initialDueDate, initialTitle = "", tourStep = -1, saveBusy = false, onTourTitleEntered, groups, friends = [], initialGroupIds = [], initialSharedWith = [], onClose, onSave }) {
   const selectedGroupIds = task?.groupIds || initialGroupIds;
   const selectedFriendIds = task?.sharedWith || initialSharedWith;
   const [more, setMore] = useState(Boolean(task) || initialGroupIds.length > 0 || initialSharedWith.length > 0);
@@ -8869,6 +9682,10 @@ function TaskDialog({ task, initialDueDate, initialTitle = "", groups, friends =
           <input
             name="title"
             autoFocus={!window.matchMedia("(pointer: coarse)").matches}
+            data-tour={tourStep === 1 ? "task-title" : undefined}
+            onChange={(event) => {
+              if (tourStep === 1 && event.target.value.trim()) onTourTitleEntered?.();
+            }}
             defaultValue={task?.title || initialTitle}
             placeholder="What would you like to do?"
             required
@@ -8995,8 +9812,8 @@ function TaskDialog({ task, initialDueDate, initialTitle = "", groups, friends =
             </fieldset>
           )}
         </div>
-        <button className="button button-primary full-button" type="submit">
-          {task ? "Save changes" : "Add task"} <ArrowRight size={15} />
+        <button className="button button-primary full-button" type="submit" data-tour={tourStep === 2 ? "task-save" : undefined} disabled={saveBusy}>
+          {saveBusy ? "Adding task…" : task ? "Save changes" : "Add task"} <ArrowRight size={15} />
         </button>
       </form>
     </Modal>
@@ -10427,6 +11244,11 @@ function Landing({ onStart, onLogin }) {
           kinda<span className="footer-period">.</span>
         </span>
         <p>Small steps. Good people. Your own pace.</p>
+        <nav className="landing-legal-links" aria-label="Legal">
+          <a href="/legal.html#terms">Terms</a>
+          <a href="/legal.html#privacy">Privacy</a>
+          <a href="/legal.html#community">Community rules</a>
+        </nav>
         <button onClick={onLogin}>Log in</button>
       </footer>
     </main>
@@ -10950,13 +11772,20 @@ function OnboardingSurvey({ onSubmit, onSkip }) {
   return (
     <Modal
       title="Help us make Kinda better"
-      subtitle="A couple of optional questions. Your answers help us understand what people need and how they find us."
+      subtitle="A couple of quick questions to help us make Kinda more useful. Skip anytime."
+      className="onboarding-survey-modal"
       onClose={skip}
     >
-      <form className="modal-form" onSubmit={submit}>
-        <fieldset className="assign-audience">
+      <form className="modal-form onboarding-survey-form" onSubmit={submit}>
+        <div className="onboarding-survey-meta" aria-label="Two questions, about twenty seconds, optional">
+          <span>2 QUICK QUESTIONS</span><i aria-hidden="true" />
+          <span>ABOUT 20 SECONDS</span><i aria-hidden="true" />
+          <span>OPTIONAL</span>
+        </div>
+        <fieldset className="assign-audience onboarding-survey-options">
           <legend>
-            What brings you to Kinda? <small>Choose any that fit</small>
+            What brings you to Kinda?
+            <small>Select all that apply</small>
           </legend>
           {reasonOptions.map(([value, label]) => (
             <label className="audience-option" key={value}>
@@ -11026,6 +11855,7 @@ function AuthScreen({
   busy,
   inviteName,
 }) {
+  const [legalAccepted, setLegalAccepted] = useState(false);
   const signup = mode === "signup";
   const forgot = mode === "forgot";
   const reset = mode === "reset";
@@ -11140,6 +11970,20 @@ function AuthScreen({
               />
             </label>
           )}
+          {(signup || (googleEnabled && !forgot && !reset)) && (
+            <label className="auth-legal-consent">
+              <input
+                name="acceptLegal"
+                type="checkbox"
+                checked={legalAccepted}
+                required={signup}
+                onChange={(event) => setLegalAccepted(event.target.checked)}
+              />
+              <span>
+                I agree to the <a href="/legal.html#terms" target="_blank" rel="noreferrer">Terms</a>, have read the <a href="/legal.html#privacy" target="_blank" rel="noreferrer">Privacy Notice</a>, and confirm I am at least 13. If my local law requires it, my parent or guardian has approved my use.
+              </span>
+            </label>
+          )}
           {error && (
             <p className="auth-error" role="alert">
               {error}
@@ -11170,8 +12014,8 @@ function AuthScreen({
             <button
               className="button button-secondary full-button google-sign-in"
               type="button"
-              disabled={busy}
-              onClick={onGoogle}
+              disabled={busy || !legalAccepted}
+              onClick={() => onGoogle(legalAccepted)}
             >
               <span aria-hidden="true">G</span> Continue with Google
             </button>
@@ -11283,10 +12127,51 @@ export function SupabaseApp({ client }) {
   return (
     <>
       <WorkspaceApp authClient={authClient} client={client} />
+      <CookieConsent />
       {!isOnline && (
         <OfflineScreen onRetry={() => retryConnectivity.current()} />
       )}
     </>
+  );
+}
+
+function CookieConsent() {
+  const readChoice = () => {
+    try { return localStorage.getItem("kinda:analytics-consent"); }
+    catch { return null; }
+  };
+  const [choice, setChoice] = useState(readChoice);
+  const [open, setOpen] = useState(!choice);
+
+  useEffect(() => {
+    const show = () => setOpen(true);
+    const sync = () => { const next = readChoice(); setChoice(next); setOpen(!next); };
+    window.addEventListener("kinda:show-cookie-settings", show);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener("kinda:show-cookie-settings", show);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+
+  async function choose(accepted) {
+    await setAnalyticsConsent(accepted);
+    setChoice(accepted ? "accepted" : "rejected");
+    setOpen(false);
+  }
+
+  if (!open) return null;
+  return (
+    <aside className="privacy-consent" role="dialog" aria-modal="false" aria-labelledby="privacy-consent-title">
+      <div className="privacy-consent-copy">
+        <b id="privacy-consent-title">Your privacy choices</b>
+        <p>Essential storage keeps Kinda working. Optional analytics help us understand product usage; they stay off unless you allow them. <a href="/legal.html#cookies">Cookie details</a></p>
+      </div>
+      <div className="privacy-consent-actions">
+        <button type="button" className="button button-secondary small-button" onClick={() => choose(false)}>Reject analytics</button>
+        <button type="button" className="button button-primary small-button" onClick={() => choose(true)}>Allow analytics</button>
+      </div>
+    </aside>
   );
 }
 

@@ -8,6 +8,7 @@
     "build": "vite build",
     "verify:supabase-import": "node --env-file=./supabase/env.migration scripts/verify-supabase-import.mjs",
     "check:supabase-functions": "node --env-file=./supabase/env.migration scripts/check-supabase-functions.mjs",
+    "test:social-contracts": "node scripts/verify-social-contracts.mjs",
     "check:supabase-auth": "node --env-file=.env.local scripts/check-supabase-auth-settings.mjs",
     "typecheck": "tsc --noEmit"
   },

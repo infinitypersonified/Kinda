@@ -33,11 +33,14 @@ export function createSupabaseAuthClient(supabase) {
       };
     },
     signUp: {
-      email: async ({ name, email, password }) => {
+      email: async ({ name, email, password, legalVersion, legalAcceptedAt }) => {
         const { data, error } = await supabase.auth.signUp({
           email,
           password,
-          options: { data: { name }, emailRedirectTo: window.location.origin },
+          options: {
+            data: { name, legal_terms_version: legalVersion, legal_accepted_at: legalAcceptedAt },
+            emailRedirectTo: window.location.origin,
+          },
         });
         return { data, error };
       },
@@ -96,6 +99,10 @@ export function createSupabaseAuthClient(supabase) {
       const { data, error } = await supabase.auth.getSession();
       if (error) throw error;
       return data.session?.access_token || null;
+    },
+    updateUserMetadata: async (metadata) => {
+      const { data, error } = await supabase.auth.updateUser({ data: metadata });
+      return { data, error };
     },
   };
 }

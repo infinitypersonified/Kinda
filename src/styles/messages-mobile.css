@@ -1,0 +1,194 @@
+/* Final mobile message layout: the app bar is 52px tall, so the chat uses
+   every remaining pixel down to the bottom safe area. */
+.inbox-page .inbox-direct-view.is-active {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+.inbox-page .inbox-direct-view.is-hidden { display: none; }
+.inbox-page .inbox-direct-view .inbox-layout {
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+@media (max-width: 780px) {
+  html body .page-content.inbox-page {
+    width: 100%;
+    height: calc(100dvh - 52px);
+    min-height: 0;
+    padding: 14px;
+    overflow: hidden;
+  }
+
+  html body .page-content.inbox-page:has(.inbox-layout.has-active),
+  html body .page-content.inbox-page:has(.unified-circle-chat .chat-layout.chat-open) {
+    height: calc(100dvh - 52px);
+    padding: 0;
+  }
+
+  .inbox-page .message-mode-tabs {
+    position: relative;
+    display: flex;
+    width: 220px;
+    height: 48px;
+    flex: 0 0 48px;
+    box-sizing: border-box;
+    overflow: hidden;
+    border: 0;
+    border-radius: 999px;
+    margin: 0 0 12px;
+    padding: 4px;
+    background: var(--tint);
+  }
+
+  .inbox-page .message-mode-tabs::before {
+    position: absolute;
+    inset: 4px auto 4px 4px;
+    width: calc((100% - 8px) / 2);
+    border-radius: 999px;
+    background: var(--surface);
+    box-shadow: 0 1px 3px rgb(25 18 12 / 14%);
+    content: "";
+    transition: transform .22s cubic-bezier(.2,.75,.25,1);
+  }
+
+  .inbox-page .message-mode-tabs.circles-active::before { transform: translateX(100%); }
+  .inbox-page .message-mode-tabs.direct-active,
+  .inbox-page .message-mode-tabs.circles-active { width: 220px; height: 48px; flex: 0 0 48px; }
+  .inbox-page .message-mode-tabs.direct-active button,
+  .inbox-page .message-mode-tabs.circles-active button {
+    position: relative;
+    z-index: 1;
+    width: 50%;
+    min-width: 0;
+    min-height: 40px;
+    flex: 1 1 50%;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .inbox-page .message-mode-tabs.direct-active button.active,
+  .inbox-page .message-mode-tabs.circles-active button.active {
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    color: var(--text);
+  }
+
+  .inbox-page .inbox-head { margin-bottom: 10px; }
+  .inbox-page .inbox-layout {
+    display: flex;
+    min-height: 0;
+    flex: 1 1 auto;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .inbox-page .inbox-layout.has-active .inbox-conversation-panel {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  .inbox-page .inbox-layout.has-active {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    flex: 1 1 auto;
+    flex-direction: column;
+    border: 0;
+    border-radius: 0;
+    overflow: hidden;
+    background: transparent;
+  }
+  .inbox-page .inbox-layout.has-active .inbox-conversation-panel {
+    height: 100%;
+    flex: 1 1 auto;
+  }
+  .inbox-page .inbox-conversation-head { flex: 0 0 auto; }
+  .inbox-page .inbox-messages { min-height: 0; flex: 1 1 auto; overflow-y: auto; }
+  .inbox-page .inbox-composer {
+    flex: 0 0 auto;
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+  }
+  .inbox-page .inbox-layout.has-active .inbox-composer {
+    margin-top: auto;
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+  }
+
+  .inbox-page .unified-circle-chat {
+    display: flex;
+    width: 100%;
+    min-height: 0;
+    flex: 1 1 auto;
+    margin: 0;
+  }
+  .inbox-page .unified-circle-chat .chat-page {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    flex: 1 1 auto;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0;
+  }
+  .inbox-page .unified-circle-chat .chat-page > .page-header {
+    flex: 0 0 auto;
+    margin: 0 0 8px;
+  }
+  .inbox-page .unified-circle-chat .chat-layout {
+    display: grid;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    flex: 1 1 auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .inbox-page .unified-circle-chat .conversation-list {
+    display: block;
+    min-height: 0;
+    overflow-y: auto;
+    border: 0;
+    padding: 12px;
+  }
+  .inbox-page .unified-circle-chat .chat-layout.chat-picker .chat-conversation,
+  .inbox-page .unified-circle-chat .chat-layout.chat-selected:not(.chat-open) .chat-conversation {
+    display: none;
+  }
+  .inbox-page .unified-circle-chat .chat-layout.chat-open .conversation-list { display: none; }
+  .inbox-page .unified-circle-chat .chat-layout.chat-open .chat-conversation {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    padding: 0 14px;
+  }
+  .inbox-page .unified-circle-chat .chat-header { flex: 0 0 auto; }
+  .inbox-page .unified-circle-chat .chat-messages { min-height: 0; flex: 1 1 auto; overflow-y: auto; }
+  .inbox-page .unified-circle-chat .chat-compose {
+    flex: 0 0 auto;
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inbox-page .message-mode-tabs::before { transition: none; }
+}
+
+@media (min-width: 781px) {
+  .chat-layout.chat-open .conversation-list { display: block; }
+}

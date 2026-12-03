@@ -10,3 +10,7 @@
 @import "./styles/landing.css";
 @import "./styles/theme-overrides.css";
 @import "./styles/component-overrides.css";
+@import "./styles/messages-mobile.css";
+@import "./styles/friends-redesign.css";
+@import "./styles/focus-picker.css";
+@import "./styles/legal.css";

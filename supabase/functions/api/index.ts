@@ -3238,6 +3238,24 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
         { count: "exact", head: true },
       ).eq("user_id", friendId);
       if (countError) throw countError;
+      const [streakMemberships, goalMemberships, milestones, encouragements] = await Promise.all([
+        db.from("friendship_streak_members").select("streak_id,user_id,status").in("user_id", [userId, friendId]),
+        db.from("shared_goal_members").select("goal_id,user_id,contribution").in("user_id", [userId, friendId]),
+        db.from("friendship_milestones").select("id,kind,subject_id,achieved_at").or(`and(user_one.eq.${userId},user_two.eq.${friendId}),and(user_one.eq.${friendId},user_two.eq.${userId})`).order("achieved_at", { ascending: false }).limit(30),
+        db.from("encouragements").select("id,sender_id,recipient_id,kind,message,created_at").or(`and(sender_id.eq.${userId},recipient_id.eq.${friendId}),and(sender_id.eq.${friendId},recipient_id.eq.${userId})`).order("created_at", { ascending: false }).limit(20),
+      ]);
+      if (streakMemberships.error) throw streakMemberships.error;
+      if (goalMemberships.error) throw goalMemberships.error;
+      if (milestones.error) throw milestones.error;
+      if (encouragements.error) throw encouragements.error;
+      const sharedStreakIds = [...new Set((streakMemberships.data || []).map((row) => row.streak_id))];
+      const sharedGoalIds = [...new Set((goalMemberships.data || []).map((row) => row.goal_id))];
+      const [{ data: sharedStreaks, error: sharedStreakError }, { data: sharedGoals, error: sharedGoalError }] = await Promise.all([
+        sharedStreakIds.length ? db.from("friendship_streaks").select("id,purpose,activity,status,starts_on,timezone,created_at").in("id", sharedStreakIds) : { data: [], error: null },
+        sharedGoalIds.length ? db.from("shared_goals").select("id,title,description,target_value,current_value,unit,status,starts_on,due_on").in("id", sharedGoalIds) : { data: [], error: null },
+      ]);
+      if (sharedStreakError) throw sharedStreakError;
+      if (sharedGoalError) throw sharedGoalError;
       return response(200, {
         ...profile,
         tasks: (tasks || []).filter((row) =>
@@ -3250,7 +3268,366 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
           priority: row.priority,
         })),
         friendCount: count || 0,
+        sharedStreaks: sharedStreaks || [],
+        sharedGoals: sharedGoals || [],
+        milestones: milestones.data || [],
+        recentEncouragements: encouragements.data || [],
       });
+    }
+
+    if (method === "GET" && pathname === "/notification-preferences") {
+      const { data, error } = await db.from("notification_preferences").select("direct_messages,friendship_streaks,shared_goals,encouragements,activity").eq("user_id", userId).maybeSingle();
+      if (error) throw error;
+      return response(200, data || { direct_messages: true, friendship_streaks: true, shared_goals: true, encouragements: true, activity: true });
+    }
+    if (method === "PATCH" && pathname === "/notification-preferences") {
+      const allowed = ["direct_messages", "friendship_streaks", "shared_goals", "encouragements", "activity"];
+      const values = Object.fromEntries(allowed.filter((key) => typeof body[key] === "boolean").map((key) => [key, body[key]]));
+      const { data, error } = await db.from("notification_preferences").upsert({ user_id: userId, ...values, updated_at: new Date().toISOString() }, { onConflict: "user_id" }).select("direct_messages,friendship_streaks,shared_goals,encouragements,activity").single();
+      if (error) throw error;
+      return response(200, data);
+    }
+
+    // Direct conversations are separate from circle chat. Every route checks
+    // both conversation membership and accepted friendship on the server.
+    const directConversationRoute = pathname.match(/^\/conversations\/([^/]+)$/);
+    const directMessagesRoute = pathname.match(/^\/conversations\/([^/]+)\/messages$/);
+    const directReadRoute = pathname.match(/^\/conversations\/([^/]+)\/read$/);
+
+    async function acceptedFriend(friendId: string) {
+      const { data, error } = await db.from("friendships").select("user_id")
+        .eq("user_id", userId).eq("friend_id", friendId).maybeSingle();
+      if (error) throw error;
+      return Boolean(data);
+    }
+
+    async function directMember(conversationId: string) {
+      const { data, error } = await db.from("direct_conversations")
+        .select("id,participant_one,participant_two")
+        .eq("id", conversationId).maybeSingle();
+      if (error) throw error;
+      if (!data || ![data.participant_one, data.participant_two].includes(userId)) {
+        fail("You are not a member of this conversation.", 403);
+      }
+      const otherId = data.participant_one === userId ? data.participant_two : data.participant_one;
+      if (!(await acceptedFriend(otherId))) fail("This conversation is unavailable because the friendship is no longer active.", 403);
+      return data;
+    }
+
+    if (method === "GET" && pathname === "/inbox") {
+      const { data: conversations, error } = await db.from("direct_conversations")
+        .select("id,participant_one,participant_two,created_at,updated_at,last_message_at")
+        .or(`participant_one.eq.${userId},participant_two.eq.${userId}`)
+        .order("last_message_at", { ascending: false, nullsFirst: false });
+      if (error) throw error;
+      const rows = await Promise.all((conversations || []).map(async (conversation) => {
+        const otherId = conversation.participant_one === userId
+          ? conversation.participant_two
+          : conversation.participant_one;
+        const [{ data: profile }, { data: message }, { data: read }] = await Promise.all([
+          db.from("profiles").select("id,name,username,avatar").eq("id", otherId).maybeSingle(),
+          db.from("direct_messages").select("content,sender_id,created_at,deleted_at,message_type,streak_id")
+            .eq("conversation_id", conversation.id).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+          db.from("direct_conversation_reads").select("read_at")
+            .eq("conversation_id", conversation.id).eq("user_id", userId).maybeSingle(),
+        ]);
+        return {
+          id: conversation.id,
+          createdAt: conversation.created_at,
+          updatedAt: conversation.updated_at,
+          lastMessageAt: conversation.last_message_at,
+          unread: Boolean(message && message.sender_id !== userId &&
+            (!read?.read_at || Date.parse(message.created_at) > Date.parse(read.read_at))),
+          lastMessage: message ? {
+            content: message.deleted_at ? "Message deleted" : message.content,
+            senderId: message.sender_id,
+            createdAt: message.created_at,
+            type: message.message_type || "user",
+            streakId: message.streak_id || null,
+          } : null,
+          person: profile || { id: otherId, name: "Kinda member", username: "", avatar: "" },
+        };
+      }));
+      return response(200, rows);
+    }
+
+    if (method === "POST" && pathname === "/conversations") {
+      const friendId = String(body.friendId || "");
+      if (!friendId || friendId === userId) fail("Choose a friend to message.");
+      if (!(await acceptedFriend(friendId))) fail("You can only message accepted friends.", 403);
+      const [participantOne, participantTwo] = [userId, friendId].sort();
+      const { data: conversation, error } = await db.from("direct_conversations")
+        .upsert({ participant_one: participantOne, participant_two: participantTwo },
+          { onConflict: "participant_one,participant_two", ignoreDuplicates: false })
+        .select("id,participant_one,participant_two,created_at,updated_at,last_message_at")
+        .single();
+      if (error) throw error;
+      return response(200, conversation);
+    }
+
+    if (method === "GET" && directMessagesRoute) {
+      const conversation = await directMember(directMessagesRoute[1]);
+      const { data: messages, error } = await db.from("direct_messages")
+        .select("id,conversation_id,sender_id,content,reply_to,edited_at,deleted_at,created_at,message_type,streak_id")
+        .eq("conversation_id", conversation.id).order("created_at", { ascending: true }).limit(100);
+      if (error) throw error;
+      const senderIds = [...new Set((messages || []).map((message) => message.sender_id))];
+      const { data: profiles, error: profileError } = senderIds.length
+        ? await db.from("profiles").select("id,name,avatar").in("id", senderIds)
+        : { data: [], error: null };
+      if (profileError) throw profileError;
+      const { data: reactions, error: reactionsError } = (messages || []).length
+        ? await db.from("direct_message_reactions").select("message_id,user_id,emoji").in("message_id", (messages || []).map((message) => message.id))
+        : { data: [], error: null };
+      if (reactionsError) throw reactionsError;
+      const profileById = new Map((profiles || []).map((profile) => [profile.id, profile]));
+      const reactionsByMessage = new Map<string, Array<{ user_id: string; emoji: string }>>();
+      for (const reaction of reactions || []) {
+        const list = reactionsByMessage.get(reaction.message_id) || [];
+        list.push(reaction);
+        reactionsByMessage.set(reaction.message_id, list);
+      }
+      return response(200, (messages || []).map((message) => ({
+        id: message.id,
+        conversationId: message.conversation_id,
+        senderId: message.sender_id,
+        senderName: profileById.get(message.sender_id)?.name || "Member",
+        senderAvatar: profileById.get(message.sender_id)?.avatar || "",
+        content: message.deleted_at ? "Message deleted" : message.content,
+        replyTo: message.reply_to,
+        edited: Boolean(message.edited_at),
+        deleted: Boolean(message.deleted_at),
+        type: message.message_type || "user",
+        streakId: message.streak_id || null,
+        reactions: reactionsByMessage.get(message.id) || [],
+        createdAt: message.created_at,
+      })));
+    }
+
+    if (method === "POST" && directMessagesRoute) {
+      const conversation = await directMember(directMessagesRoute[1]);
+      const content = String(body.content || "").trim();
+      if (!content || content.length > 2000) fail("Messages must be between 1 and 2,000 characters.");
+      const { data: senderProfile } = await db.from("profiles").select("name,avatar").eq("id", userId).maybeSingle();
+      const replyTo = body.replyTo ? String(body.replyTo) : null;
+      if (replyTo) {
+        const { data: reply, error: replyError } = await db.from("direct_messages")
+          .select("id").eq("id", replyTo).eq("conversation_id", conversation.id).maybeSingle();
+        if (replyError) throw replyError;
+        if (!reply) fail("That reply is not part of this conversation.");
+      }
+      const now = new Date().toISOString();
+      const { data: message, error } = await db.from("direct_messages").insert({
+        conversation_id: conversation.id,
+        sender_id: userId,
+        content,
+        reply_to: replyTo,
+      }).select("id,conversation_id,sender_id,content,reply_to,created_at").single();
+      if (error) throw error;
+      const { error: conversationError } = await db.from("direct_conversations")
+        .update({ updated_at: now, last_message_at: message.created_at })
+        .eq("id", conversation.id);
+      if (conversationError) throw conversationError;
+      const recipientId = conversation.participant_one === userId
+        ? conversation.participant_two
+        : conversation.participant_one;
+      await notifyPush([recipientId], {
+        title: "New Kinda message",
+        body: content.slice(0, 120),
+        tag: `direct-message-${conversation.id}`,
+        kind: "direct-message",
+      });
+      return response(201, {
+        ...message,
+        senderName: senderProfile?.name || "Member",
+        senderAvatar: senderProfile?.avatar || "",
+        edited: false,
+        deleted: false,
+        type: "user",
+        streakId: null,
+      });
+    }
+
+    if (method === "POST" && directReadRoute) {
+      await directMember(directReadRoute[1]);
+      const { error } = await db.from("direct_conversation_reads").upsert({
+        conversation_id: directReadRoute[1],
+        user_id: userId,
+        read_at: new Date().toISOString(),
+      }, { onConflict: "conversation_id,user_id" });
+      if (error) throw error;
+      return response(200, { ok: true });
+    }
+
+    const directMessageRoute = pathname.match(/^\/direct-messages\/([^/]+)$/);
+    if (directMessageRoute && method === "PATCH") {
+      const content = String(body.content || "").trim();
+      if (!content || content.length > 2000) fail("Messages must be between 1 and 2,000 characters.");
+      const { data: message, error } = await db.from("direct_messages").update({
+        content,
+        edited_at: new Date().toISOString(),
+      }).eq("id", directMessageRoute[1]).eq("sender_id", userId).is("deleted_at", null)
+        .select("id,conversation_id,sender_id,content,reply_to,edited_at,created_at").maybeSingle();
+      if (error) throw error;
+      if (!message) fail("You can only edit your own messages.", 403);
+      await directMember(message.conversation_id);
+      return response(200, { ...message, edited: true, deleted: false });
+    }
+    if (directMessageRoute && method === "DELETE") {
+      const { data: message, error } = await db.from("direct_messages").update({
+        content: "",
+        deleted_at: new Date().toISOString(),
+      }).eq("id", directMessageRoute[1]).eq("sender_id", userId).is("deleted_at", null)
+        .select("id,conversation_id").maybeSingle();
+      if (error) throw error;
+      if (!message) fail("You can only delete your own messages.", 403);
+      await directMember(message.conversation_id);
+      return response(200, { ok: true });
+    }
+    const directReactionRoute = pathname.match(/^\/direct-messages\/([^/]+)\/reactions$/);
+    if (method === "POST" && directReactionRoute) {
+      const { data: message, error: messageError } = await db.from("direct_messages")
+        .select("id,conversation_id").eq("id", directReactionRoute[1]).maybeSingle();
+      if (messageError) throw messageError;
+      if (!message) fail("That message no longer exists.", 404);
+      await directMember(message.conversation_id);
+      const emoji = String(body.emoji || "");
+      if (!["❤️", "🔥", "👏", "🎉", "💪"].includes(emoji)) fail("That reaction is not available.");
+      const { data, error } = await db.from("direct_message_reactions").upsert({ message_id: message.id, user_id: userId, emoji }, { onConflict: "message_id,user_id,emoji" }).select("message_id,user_id,emoji").single();
+      if (error) throw error;
+      return response(201, data);
+    }
+    if (method === "DELETE" && directReactionRoute) {
+      const { data: message, error: messageError } = await db.from("direct_messages").select("conversation_id").eq("id", directReactionRoute[1]).maybeSingle();
+      if (messageError) throw messageError;
+      if (!message) fail("That message no longer exists.", 404);
+      await directMember(message.conversation_id);
+      const emoji = String(query.emoji || "");
+      const { error } = await db.from("direct_message_reactions").delete().eq("message_id", directReactionRoute[1]).eq("user_id", userId).eq("emoji", emoji);
+      if (error) throw error;
+      return response(200, { ok: true });
+    }
+
+    const friendshipStreakRoute = pathname.match(/^\/friendship-streaks\/([^/]+)$/);
+    async function friendshipStreakMember(streakId: string) {
+      const { data: membership, error } = await db.from("friendship_streak_members")
+        .select("streak_id,user_id,status").eq("streak_id", streakId).eq("user_id", userId).maybeSingle();
+      if (error) throw error;
+      if (!membership || membership.status === "declined") fail("You are not part of this friendship streak.", 403);
+      return membership;
+    }
+
+    if (method === "GET" && pathname === "/friendship-streaks") {
+      const { data: memberships, error: membershipError } = await db.from("friendship_streak_members")
+        .select("streak_id,status").eq("user_id", userId);
+      if (membershipError) throw membershipError;
+      const ids = (memberships || []).map((row) => row.streak_id);
+      if (!ids.length) return response(200, []);
+      const { data: streaks, error } = await db.from("friendship_streaks")
+        .select("id,created_by,purpose,activity,status,starts_on,timezone,current_days,best_days,last_completed_on,created_at,updated_at")
+        .in("id", ids).order("updated_at", { ascending: false });
+      if (error) throw error;
+      const rows = await Promise.all((streaks || []).map(async (streak) => {
+        const [{ data: members }, { data: checkins }] = await Promise.all([
+          db.from("friendship_streak_members").select("user_id,status").eq("streak_id", streak.id),
+          db.from("friendship_streak_checkins").select("user_id,local_day,checked_in_at").eq("streak_id", streak.id).order("local_day", { ascending: false }).limit(14),
+        ]);
+        const profiles = members?.length ? await db.from("profiles").select("id,name,avatar").in("id", members.map((member) => member.user_id)) : { data: [] };
+        return { ...streak, members: (members || []).map((member) => ({ ...member, profile: (profiles.data || []).find((profile) => profile.id === member.user_id) || null })), checkins: checkins || [] };
+      }));
+      return response(200, rows);
+    }
+
+    if (method === "POST" && pathname === "/friendship-streaks") {
+      const friendId = String(body.friendId || "");
+      if (!friendId || !(await acceptedFriend(friendId))) fail("Choose an accepted friend.", 403);
+      const [one, two] = [userId, friendId].sort();
+      const { data: existing } = await db.from("friendship_streak_members").select("streak_id")
+        .eq("user_id", userId).in("status", ["invited", "accepted"]);
+      const existingIds = (existing || []).map((row) => row.streak_id);
+      if (existingIds.length) {
+        const { data: activePair } = await db.from("friendship_streaks").select("id")
+          .in("id", existingIds).eq("status", "active").limit(1).maybeSingle();
+        if (activePair) fail("You already have an active friendship streak.");
+      }
+      const { data: streak, error } = await db.from("friendship_streaks").insert({
+        created_by: userId,
+        purpose: String(body.purpose || "General accountability").slice(0, 120),
+        activity: String(body.activity || "Daily check-in").slice(0, 160),
+        timezone: String(body.timezone || "UTC").slice(0, 80),
+        status: "pending",
+      }).select("id,created_by,purpose,activity,status,starts_on,timezone,created_at,updated_at").single();
+      if (error) throw error;
+      const { error: memberError } = await db.from("friendship_streak_members").insert([
+        { streak_id: streak.id, user_id: one, status: one === userId ? "accepted" : "invited" },
+        { streak_id: streak.id, user_id: two, status: two === userId ? "accepted" : "invited" },
+      ]);
+      if (memberError) throw memberError;
+      return response(201, streak);
+    }
+
+    if (method === "PATCH" && friendshipStreakRoute) {
+      const membership = await friendshipStreakMember(friendshipStreakRoute[1]);
+      const action = String(body.action || "");
+      if (action === "accept" && membership.status === "invited") {
+        await db.from("friendship_streak_members").update({ status: "accepted", joined_at: new Date().toISOString() })
+          .eq("streak_id", friendshipStreakRoute[1]).eq("user_id", userId);
+        const { data: acceptedMembers } = await db.from("friendship_streak_members").select("user_id")
+          .eq("streak_id", friendshipStreakRoute[1]).eq("status", "accepted");
+        if ((acceptedMembers || []).length === 2) await db.from("friendship_streaks").update({ status: "active", updated_at: new Date().toISOString() }).eq("id", friendshipStreakRoute[1]);
+        return response(200, { ok: true, status: "accepted" });
+      }
+      if (!["pause", "resume", "end"].includes(action)) fail("That streak action is not available.");
+      const nextStatus = action === "pause" ? "paused" : action === "resume" ? "active" : "ended";
+      const { error } = await db.from("friendship_streaks").update({ status: nextStatus, updated_at: new Date().toISOString(), ...(nextStatus === "ended" ? { ended_at: new Date().toISOString() } : {}) }).eq("id", friendshipStreakRoute[1]);
+      if (error) throw error;
+      return response(200, { ok: true, status: nextStatus });
+    }
+
+    if (method === "GET" && pathname === "/shared-goals") {
+      const { data: memberships, error: membershipError } = await db.from("shared_goal_members").select("goal_id,contribution").eq("user_id", userId);
+      if (membershipError) throw membershipError;
+      const ids = (memberships || []).map((row) => row.goal_id);
+      if (!ids.length) return response(200, []);
+      const { data, error } = await db.from("shared_goals").select("id,created_by,title,description,target_value,current_value,unit,starts_on,due_on,status,created_at,updated_at").in("id", ids).order("updated_at", { ascending: false });
+      if (error) throw error;
+      return response(200, data || []);
+    }
+
+    if (method === "POST" && pathname === "/shared-goals") {
+      const participantIds = [...new Set([userId, ...(Array.isArray(body.friendIds) ? body.friendIds : [])].map(String))];
+      if (participantIds.length < 2 || participantIds.length > 10) fail("A shared goal needs between two and ten friends.");
+      const friendsOnly = participantIds.filter((id) => id !== userId);
+      for (const friendId of friendsOnly) if (!(await acceptedFriend(friendId))) fail("All participants must be accepted friends.", 403);
+      const { data: goal, error } = await db.from("shared_goals").insert({
+        created_by: userId, title: String(body.title || "Shared goal").slice(0, 160), description: String(body.description || "").slice(0, 1000), target_value: Number(body.targetValue || 1), unit: String(body.unit || "check-ins").slice(0, 40), due_on: body.dueOn || null,
+      }).select("id,created_by,title,description,target_value,current_value,unit,starts_on,due_on,status,created_at,updated_at").single();
+      if (error) throw error;
+      const { error: memberError } = await db.from("shared_goal_members").insert(participantIds.map((id) => ({ goal_id: goal.id, user_id: id })));
+      if (memberError) throw memberError;
+      return response(201, goal);
+    }
+
+    const sharedGoalContributionRoute = pathname.match(/^\/shared-goals\/([^/]+)\/contribute$/);
+    if (method === "POST" && sharedGoalContributionRoute) {
+      const amount = Number(body.amount || 0);
+      if (!Number.isFinite(amount) || amount <= 0) fail("Contribution must be greater than zero.");
+      const { data: updated, error } = await db.rpc("contribute_shared_goal", { target_goal: sharedGoalContributionRoute[1], actor: userId, increment: amount });
+      if (error) throw error;
+      const updatedRows = updated as ApiRow[] | null;
+      if (!updatedRows?.[0]) fail("You are not part of this shared goal.", 403);
+      return response(200, updatedRows[0]);
+    }
+
+    if (method === "POST" && pathname === "/encouragements") {
+      const recipientId = String(body.recipientId || "");
+      if (!recipientId || !(await acceptedFriend(recipientId))) fail("You can only encourage an accepted friend.", 403);
+      const allowed = ["keep_going", "proud_of_you", "youve_got_this", "rooting_for_you", "appreciation"];
+      const kind = String(body.kind || "keep_going");
+      if (!allowed.includes(kind)) fail("That encouragement is not available.");
+      const { data, error } = await db.from("encouragements").insert({ sender_id: userId, recipient_id: recipientId, kind, message: String(body.message || "").slice(0, 240) }).select("id,sender_id,recipient_id,kind,message,created_at").single();
+      if (error) throw error;
+      return response(201, data);
     }
 
     if (method === "GET" && pathname === "/activity") {

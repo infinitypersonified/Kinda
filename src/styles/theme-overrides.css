@@ -1126,13 +1126,18 @@
   position: fixed;
   z-index: 120;
   inset: 0;
+  pointer-events: none;
 }
 
-.product-tour-shield {
+.product-tour-shade {
   position: fixed;
-  inset: 0;
   z-index: 0;
-  background: transparent;
+  background: rgb(7 6 5 / 80%);
+  pointer-events: auto;
+}
+
+.product-tour-shade.full {
+  inset: 0;
 }
 
 .product-tour-spotlight {
@@ -1140,7 +1145,7 @@
   z-index: 1;
   border-radius: 12px;
   outline: 2px solid var(--accent);
-  box-shadow: 0 0 0 9999px rgb(9 8 7 / 78%);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
   pointer-events: none;
   transition: top 180ms ease, left 180ms ease, width 180ms ease, height 180ms ease;
 }
@@ -1157,6 +1162,7 @@
   background: var(--surface);
   color: var(--text);
   box-shadow: 0 18px 56px rgb(0 0 0 / 32%);
+  pointer-events: auto;
 }
 
 .product-tour-card.centered {
@@ -1192,6 +1198,14 @@
   margin-bottom: 7px;
   color: var(--muted);
   font-size: 11px;
+  font-weight: 700;
+}
+
+.product-tour-instruction {
+  display: block;
+  margin-top: -7px;
+  color: var(--accent-deep);
+  font-size: 12px;
   font-weight: 700;
 }
 
@@ -1549,6 +1563,128 @@
 
   .growth-coach-message {
     max-width: 96%;
+  }
+}
+
+.modal-card.onboarding-survey-modal {
+  width: min(100%, 540px);
+  max-height: min(92dvh, 760px);
+  padding: 24px;
+}
+
+.onboarding-survey-modal .modal-subtitle {
+  max-width: 48ch;
+  margin-bottom: 18px;
+  line-height: 1.5;
+}
+
+.onboarding-survey-form {
+  gap: 16px;
+}
+
+.onboarding-survey-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.055em;
+}
+
+.onboarding-survey-meta i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.onboarding-survey-options {
+  gap: 6px;
+}
+
+.onboarding-survey-options legend {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  margin-bottom: 5px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.onboarding-survey-options legend small {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+html body .modal-form .onboarding-survey-options .audience-option {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  border-color: color-mix(in srgb, var(--border) 84%, transparent);
+  border-radius: 9px;
+  padding: 9px 12px;
+  background: var(--surface);
+  line-height: 1.35;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+html body .modal-form .onboarding-survey-options .audience-option:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+
+html body .modal-form .onboarding-survey-options .audience-option:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--soft-accent);
+}
+
+html body .modal-form .onboarding-survey-options .audience-option:has(input:focus-visible) {
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.onboarding-survey-options .audience-option > input[type="checkbox"] {
+  display: block;
+  grid-column: 1;
+  grid-row: 1;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  flex: 0 0 18px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+.onboarding-survey-options .audience-option > span {
+  grid-column: 2;
+  grid-row: 1;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.onboarding-survey-modal .reminder-actions {
+  margin-top: 2px;
+}
+
+@media (max-width: 560px) {
+  .modal-card.onboarding-survey-modal {
+    padding: 18px;
+  }
+
+  .onboarding-survey-form {
+    gap: 13px;
+  }
+
+  .onboarding-survey-options .audience-option {
+    min-height: 44px;
   }
 }
 

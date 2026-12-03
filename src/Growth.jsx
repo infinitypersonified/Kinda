@@ -590,7 +590,7 @@ function buildCoachReply(rawQuestion, tasks, today, week, streak, goalProfile) {
   return { category: "help", text: `I may have misunderstood that. From your task list, you have ${dueNow} open task${dueNow === 1 ? "" : "s"} due today or earlier, and you’ve completed ${week.done.length} task${week.done.length === 1 ? "" : "s"} so far this week. Try asking about a task, your streak, what’s due, your weekly progress, or when you get most done.`, evidence: "Based on your task list and this week’s activity" };
 }
 
-function GrowthCoach({ tasks, today, week, streak, userId, goalProfile, onMoveTomorrow, onCompleteTask, onStartTask, onCreateTask }) {
+function GrowthCoach({ tasks, today, week, streak, userId, goalProfile, onMoveTomorrow, onCompleteTask, onStartTask, onCreateTask, onTourComplete }) {
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState([]);
   const [preferences, setPreferences] = useState({});
@@ -638,6 +638,7 @@ function GrowthCoach({ tasks, today, week, streak, userId, goalProfile, onMoveTo
       { id: `${Date.now()}-${Math.random()}-reply`, role: "coach", ...reply },
     ]);
     setQuestion("");
+    onTourComplete?.();
   }
 
   function rateReply(message, value) {
@@ -715,7 +716,7 @@ function GrowthCoach({ tasks, today, week, streak, userId, goalProfile, onMoveTo
   );
 }
 
-export default function GrowthPage({ tasks = [], userId, streak, onMoveTomorrow, onCompleteTask, onStartTask, onCreateTask, api }) {
+export default function GrowthPage({ tasks = [], userId, streak, onMoveTomorrow, onCompleteTask, onStartTask, onCreateTask, onTourComplete, api }) {
   const [goalProfile, setGoalProfile] = useState(null);
   const historyTasks = useMemo(() => {
     const byOccurrence = new Map();
@@ -778,6 +779,7 @@ export default function GrowthPage({ tasks = [], userId, streak, onMoveTomorrow,
         onCompleteTask={onCompleteTask}
         onStartTask={onStartTask}
         onCreateTask={onCreateTask}
+        onTourComplete={onTourComplete}
       />
 
       {!stats.enough ? (
