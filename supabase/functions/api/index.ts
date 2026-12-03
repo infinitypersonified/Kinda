@@ -735,6 +735,14 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
         if (restoreError) throw restoreError;
         profile = restoredProfile;
       }
+      let usernameConflict = false;
+      if (profile?.username) {
+        const { count, error: usernameCountError } = await db.from("profiles")
+          .select("id", { count: "exact", head: true })
+          .ilike("username", profile.username);
+        if (usernameCountError) throw usernameCountError;
+        usernameConflict = (count || 0) > 1;
+      }
       return response(200, {
         id: userId,
         name: profile?.name || user?.user_metadata?.name || user?.user_metadata?.full_name || "Member",
@@ -743,6 +751,7 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
         bio: profile?.bio || "",
         avatar: profile?.avatar || "",
         username: profile?.username || "",
+        usernameConflict,
       });
     }
     if (method === "POST" && pathname === "/badges/evaluate") {

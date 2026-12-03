@@ -2722,13 +2722,21 @@ function WorkspaceApp({ authClient, client }) {
       tourInitializedUserRef.current = null;
       return;
     }
-    if (!tasksLoaded || tourInitializedUserRef.current === user.id) return;
+    if (!tasksLoaded) return;
+    if (user.usernameConflict) {
+      tourInitializedUserRef.current = user.id;
+      setProductTourStep(-1);
+      setShowWhatsNew(false);
+      setShowProfileSetup(true);
+      return;
+    }
+    if (tourInitializedUserRef.current === user.id) return;
     try {
       const tourKey = `kinda:product-tour:${user.id}:${PRODUCT_TOUR_VERSION}`;
       const releaseKey = `kinda:whatsnew:${user.id}`;
       const profileSetupKey = `kinda:profile-setup-dismissed:${user.id}`;
       const profileSetupDismissed = localStorage.getItem(profileSetupKey) === "1";
-      if (!user.username && !profileSetupDismissed) {
+      if ((!user.username || user.usernameConflict) && (!profileSetupDismissed || user.usernameConflict)) {
         tourInitializedUserRef.current = user.id;
         setProductTourStep(-1);
         setShowWhatsNew(false);
@@ -2761,6 +2769,7 @@ function WorkspaceApp({ authClient, client }) {
     user?.id,
     user?.createdAt,
     user?.username,
+    user?.usernameConflict,
     showProfileSetup,
     authSession?.user?.created_at,
     tasksLoaded,
@@ -6685,8 +6694,11 @@ function FriendsPage({
               {streaks.length ? streaks.map((streak) => {
                 const streakDay = new Intl.DateTimeFormat("en-CA", { timeZone: streak.timezone || "UTC" }).format(new Date());
                 const mine = (streak.checkins || []).some((item) => item.user_id === user?.id && item.local_day === streakDay);
-                const accepted = (streak.members || []).every((member) => member.status === "accepted");
-                return <article className="growth-item" key={streak.id}><div><b>{streak.purpose}</b><small>One task each · {mine ? "Your task is done today" : "Waiting for today's task"}</small></div><div className="growth-actions">{streak.status === "pending" && !accepted ? <button className="button button-secondary small-button" disabled={socialBusy} onClick={() => updateStreak(streak, "accept")}>Accept</button> : streak.status === "active" ? <span className="friend-streak-current"><Flame size={15} aria-hidden="true" />{streak.current_days || 0} days</span> : null}{streak.status === "active" && <button className="text-link" disabled={socialBusy} onClick={() => updateStreak(streak, "pause")}>Pause</button>}</div></article>;
+                const ownMembership = (streak.members || []).find((member) => member.user_id === user?.id);
+                const invitedMember = (streak.members || []).find((member) => member.status === "invited");
+                const needsMyAcceptance = streak.status === "pending" && ownMembership?.status === "invited";
+                const waitingForFriend = streak.status === "pending" && ownMembership?.status === "accepted" && invitedMember;
+                return <article className="growth-item" key={streak.id}><div><b>{streak.purpose}</b><small>One task each · {mine ? "Your task is done today" : "Waiting for today's task"}</small></div><div className="growth-actions">{needsMyAcceptance ? <button className="button button-secondary small-button" disabled={socialBusy} onClick={() => updateStreak(streak, "accept")}>Accept invite</button> : waitingForFriend ? <span className="people-request-status">Waiting for {invitedMember.profile?.name || "your friend"}</span> : streak.status === "active" ? <span className="friend-streak-current"><Flame size={15} aria-hidden="true" />{streak.current_days || 0} days</span> : null}{streak.status === "active" && <button className="text-link" disabled={socialBusy} onClick={() => updateStreak(streak, "pause")}>Pause</button>}</div></article>;
               }) : <p className="quiet-empty">No shared streaks yet.</p>}
               {friends.length > 0 && <details className="growth-start"><summary>Start a friendship streak</summary><p className="growth-rule-note">Any completed task counts as your daily check-in.</p><form className="inline-growth-form" onSubmit={createStreak}><FriendSelect friends={friends} value={streakForm.friendId} onChange={(friendId) => setStreakForm((current) => ({ ...current, friendId }))} label="Choose a friend for this streak" /><button className="button button-secondary small-button" disabled={!streakForm.friendId || socialBusy}>Invite</button></form></details>}
             </div>
@@ -11817,13 +11829,13 @@ function ProfileSetupModal({ user, api, onComplete, onLater }) {
   return (
     <Modal
       title="Set up your Kinda profile"
-      subtitle="Choose a unique username so friends can find you. Add a name and short bio so they know it’s you."
+      subtitle={user.usernameConflict ? "Your current username is already used by another profile. Choose a unique handle to finish setting up your account." : "Choose a unique username so friends can find you. Add a name and short bio so they know it’s you."}
       onClose={onLater}
       className="profile-setup-modal"
     >
       <form className="profile-setup-form" onSubmit={submit}>
         <label>Display name<input name="name" defaultValue={user.name || ""} required minLength={2} maxLength={60} autoComplete="name" /></label>
-        <label>Username<div className="profile-setup-username"><span>@</span><input name="username" required minLength={3} maxLength={20} pattern="[A-Za-z0-9_]{3,20}" placeholder="your_name" autoCapitalize="none" autoCorrect="off" autoComplete="username" /></div><small>3–20 letters, numbers, or underscores. Usernames are unique.</small></label>
+        <label>Username<div className="profile-setup-username"><span>@</span><input name="username" defaultValue={user.username || ""} required minLength={3} maxLength={20} pattern="[A-Za-z0-9_]{3,20}" placeholder="your_name" autoCapitalize="none" autoCorrect="off" autoComplete="username" /></div><small>3–20 letters, numbers, or underscores. Usernames are unique.</small></label>
         <label>Short bio <span className="profile-setup-optional">Optional</span><textarea name="bio" defaultValue={user.bio || ""} maxLength={240} rows={3} placeholder="A few words about you" /></label>
         {error && <p className="auth-error" role="alert">{error}</p>}
         <div className="profile-setup-actions"><button type="button" className="button button-secondary" onClick={onLater} disabled={busy}>Do this later</button><button type="submit" className="button button-primary" disabled={busy}>{busy ? "Saving…" : "Save profile"}</button></div>
