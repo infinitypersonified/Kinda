@@ -6460,16 +6460,46 @@ function InboxPage({ api, client, friends = [], user, onNotify, circleChat, init
     event.preventDefault();
     const content = value.trim();
     if (!content || !activeId || sending) return;
+    const conversationId = activeId;
+    const optimisticId = `pending-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
+    const optimisticMessage = {
+      id: optimisticId,
+      conversationId,
+      senderId: user?.id,
+      senderName: user?.name || "You",
+      senderAvatar: user?.avatar || "",
+      content,
+      createdAt: new Date().toISOString(),
+      edited: false,
+      deleted: false,
+      type: "user",
+      reactions: [],
+      pending: true,
+    };
+    setMessages((current) => [...current, optimisticMessage]);
+    setValue("");
     setSending(true);
     try {
-      const message = await api(`/conversations/${activeId}/messages`, {
+      const message = await api(`/conversations/${conversationId}/messages`, {
         method: "POST",
         body: JSON.stringify({ content }),
       });
-      setMessages((current) => [...current, message]);
-      setValue("");
-      await loadInbox();
-    } catch (error) { onNotify?.(error.message || "Could not send the message."); }
+      setMessages((current) => current.map((item) => item.id === optimisticId ? message : item));
+      setConversations((current) => {
+        const conversation = current.find((item) => item.id === conversationId);
+        if (!conversation) return current;
+        const updated = {
+          ...conversation,
+          lastMessage: { content: message.content, senderId: message.senderId, type: message.type, createdAt: message.createdAt },
+          lastMessageAt: message.createdAt,
+        };
+        return [updated, ...current.filter((item) => item.id !== conversationId)];
+      });
+    } catch (error) {
+      setMessages((current) => current.filter((item) => item.id !== optimisticId));
+      setValue((current) => current || content);
+      onNotify?.(error.message || "Could not send the message.");
+    }
     finally { setSending(false); }
   }
 
@@ -6528,7 +6558,7 @@ function InboxPage({ api, client, friends = [], user, onNotify, circleChat, init
           {active ? <>
             <header className="inbox-conversation-head"><button className="mobile-inbox-back" type="button" onClick={() => setActiveId("")} aria-label="Back to conversations"><ArrowLeft size={18} /></button><Avatar name={active.person.name} avatar={active.person.avatar} large /><div><h2>{active.person.name}</h2><p>{active.person.username ? `@${active.person.username}` : "Friend"}</p></div>{streakWith(active.person.id) && <span className="inbox-streak-pill inbox-streak-pill-header" aria-label={`${streakWith(active.person.id).current_days || 0} day friendship streak`}><Flame size={16} aria-hidden="true" />{streakWith(active.person.id).current_days || 0}<small>day streak</small></span>}</header>
             <div className="inbox-messages" aria-live="polite">
-              {messagesLoading ? <div className="inbox-empty conversation-empty"><MessageCircle size={20} /><p>Opening conversation…</p></div> : messages.length ? messages.map((message) => message.type === "streak" ? <article className="inbox-streak-event" key={message.id}><div className="inbox-streak-celebration"><span className="inbox-streak-flame"><Flame size={20} fill="currentColor" /></span><p>{message.content}</p></div><time>{dateTime(message.createdAt)}</time></article> : <article className={`inbox-message ${message.senderId === user?.id ? "mine" : ""}`} key={message.id}><p>{message.content}</p><div className="inbox-message-reactions">{["❤️", "🔥", "👏", "🎉", "💪"].map((emoji) => { const count = (message.reactions || []).filter((reaction) => reaction.emoji === emoji).length; const mine = (message.reactions || []).some((reaction) => reaction.user_id === user?.id && reaction.emoji === emoji); return count || mine ? <button className={mine ? "active" : ""} key={emoji} onClick={() => toggleReaction(message, emoji)}>{emoji}{count > 1 ? ` ${count}` : ""}</button> : null; })}<button className="add-reaction" aria-label="Add reaction" onClick={() => toggleReaction(message, "❤️")}>+</button></div><time>{dateTime(message.createdAt)}{message.edited ? " · edited" : ""}</time></article>) : <div className="inbox-empty conversation-empty"><h3>Say hello</h3><p>A thoughtful check-in is a good place to start.</p></div>}
+              {messagesLoading ? <div className="inbox-empty conversation-empty"><MessageCircle size={20} /><p>Opening conversation…</p></div> : messages.length ? messages.map((message) => message.type === "streak" ? <article className="inbox-streak-event" key={message.id}><div className="inbox-streak-celebration"><span className="inbox-streak-flame"><Flame size={20} fill="currentColor" /></span><p>{message.content}</p></div><time>{dateTime(message.createdAt)}</time></article> : <article className={`inbox-message ${message.senderId === user?.id ? "mine" : ""}`} key={message.id}><p>{message.content}</p><div className="inbox-message-reactions">{["❤️", "🔥", "👏", "🎉", "💪"].map((emoji) => { const count = (message.reactions || []).filter((reaction) => reaction.emoji === emoji).length; const mine = (message.reactions || []).some((reaction) => reaction.user_id === user?.id && reaction.emoji === emoji); return count || mine ? <button className={mine ? "active" : ""} key={emoji} onClick={() => toggleReaction(message, emoji)}>{emoji}{count > 1 ? ` ${count}` : ""}</button> : null; })}<button className="add-reaction" aria-label="Add reaction" onClick={() => toggleReaction(message, "❤️")}>+</button></div><time>{message.pending ? "Sending…" : dateTime(message.createdAt)}{message.edited ? " · edited" : ""}</time></article>) : <div className="inbox-empty conversation-empty"><h3>Say hello</h3><p>A thoughtful check-in is a good place to start.</p></div>}
             </div>
             {typingNames.length > 0 && <p className="inbox-typing" aria-live="polite">{typingNames.join(", ")} {typingNames.length === 1 ? "is" : "are"} typing…</p>}
             <form className="inbox-composer" onSubmit={sendMessage}><input value={value} onChange={handleComposerChange} placeholder={`Message ${active.person.name}`} maxLength={2000} aria-label={`Message ${active.person.name}`} /><button className="button button-primary" aria-label="Send message" title="Send message" disabled={!value.trim() || sending} type="submit"><Send size={15} /><span>Send</span></button></form>

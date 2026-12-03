@@ -240,6 +240,16 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
         }
       }));
     };
+    const edgeRuntime = (globalThis as typeof globalThis & {
+      EdgeRuntime?: { waitUntil: (promise: Promise<unknown>) => void };
+    }).EdgeRuntime;
+    const runInBackground = (promise: Promise<unknown>) => {
+      const handled = promise.catch((error) => {
+        console.warn("Background notification failed:", error);
+      });
+      if (edgeRuntime?.waitUntil) edgeRuntime.waitUntil(handled);
+      else void handled;
+    };
 
     if (request.method === "GET" && requestPath.startsWith("/calendar/")) {
       const token =
@@ -3482,12 +3492,12 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
       const recipientId = conversation.participant_one === userId
         ? conversation.participant_two
         : conversation.participant_one;
-      await notifyPush([recipientId], {
+      runInBackground(notifyPush([recipientId], {
         title: "New Kinda message",
         body: content.slice(0, 120),
         tag: `direct-message-${conversation.id}`,
         kind: "direct-message",
-      });
+      }));
       return response(201, {
         ...message,
         senderName: senderProfile?.name || "Member",

@@ -229,3 +229,23 @@
   outline: 2px solid var(--accent-deep);
   outline-offset: 2px;
 }
+
+/* iOS Safari zooms the page when a focused form control uses text below 16px. */
+@media (max-width: 900px) {
+  html { -webkit-text-size-adjust: 100%; }
+  html body :is(
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]),
+    textarea,
+    select
+  ) {
+    font-size: 16px !important;
+  }
+
+  .inbox-page .inbox-composer .button {
+    width: 46px;
+    min-width: 46px;
+    justify-content: center;
+    padding-inline: 0;
+  }
+  .inbox-page .inbox-composer .button span { display: none; }
+}
