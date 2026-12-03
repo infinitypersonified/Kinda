@@ -714,10 +714,27 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
     };
 
     if (method === "GET" && pathname === "/me") {
-      const { data: profile, error } = await db.from("profiles").select(
-        "bio,avatar,name,email",
+      const { data: loadedProfile, error } = await db.from("profiles").select(
+        "bio,avatar,name,email,username",
       ).eq("id", userId).maybeSingle();
       if (error) throw error;
+      let profile = loadedProfile;
+      if (!profile) {
+        // Auth accounts can outlive a missing profile if the signup trigger was
+        // absent or failed on an older deployment. Repair the row on login so
+        // the account can appear in discovery and use social features.
+        const { data: restoredProfile, error: restoreError } = await db.from("profiles")
+          .upsert({
+            id: userId,
+            name: String(user?.user_metadata?.name || "").trim(),
+            email: user?.email || "",
+            bio: "",
+            avatar: "",
+          }, { onConflict: "id" })
+          .select("bio,avatar,name,email,username").single();
+        if (restoreError) throw restoreError;
+        profile = restoredProfile;
+      }
       return response(200, {
         id: userId,
         name: profile?.name || user?.user_metadata?.name || "Member",
@@ -725,6 +742,7 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
         createdAt: user?.created_at || null,
         bio: profile?.bio || "",
         avatar: profile?.avatar || "",
+        username: profile?.username || "",
       });
     }
     if (method === "POST" && pathname === "/badges/evaluate") {
@@ -1210,6 +1228,12 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
       if (username && !/^[a-z0-9_]{3,20}$/.test(username)) {
         fail("Usernames must be 3–20 characters and use letters, numbers, or underscores.");
       }
+      if (username) {
+        const { data: existingUsername, error: usernameError } = await db.from("profiles")
+          .select("id").ilike("username", username).neq("id", userId).limit(1).maybeSingle();
+        if (usernameError) throw usernameError;
+        if (existingUsername) fail("That username is already taken. Choose another one.", 409);
+      }
       if (avatar.length > 120) fail("Choose a valid profile avatar.");
       if (avatar.startsWith("photo:")) {
         const photo = /^photo:([0-9a-f-]{36})\/([0-9a-f-]{36}\.jpg)$/i.exec(avatar);
@@ -1225,6 +1249,9 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
         bio,
         avatar,
       }, { onConflict: "id" });
+      if (error?.code === "23505") {
+        fail("That username is already taken. Choose another one.", 409);
+      }
       if (error) throw error;
       const { error: authError } = await db.auth.admin.updateUserById(userId, {
         user_metadata: { ...(user?.user_metadata || {}), name },
@@ -3094,18 +3121,32 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
     if (method === "GET" && pathname === "/friends/search") {
       const search = String(query.q || "").trim().replace(/^@/, "").slice(0, 80);
       if (search.length < 2) return response(200, []);
-      const [nameMatches, usernameMatches] = await Promise.all([
+      const normalizedSearch = search.toLowerCase();
+      const [exactUsername, usernameMatches, nameMatches] = await Promise.all([
         db.from("profiles").select("id,name,username,bio,avatar")
-          .neq("id", userId).ilike("name", `%${search}%`).limit(20),
+          .neq("id", userId).ilike("username", normalizedSearch).limit(1),
         db.from("profiles").select("id,name,username,bio,avatar")
-          .neq("id", userId).ilike("username", `%${search}%`).limit(20),
+          .neq("id", userId).ilike("username", `%${search}%`)
+          .order("username", { ascending: true }).limit(50),
+        db.from("profiles").select("id,name,username,bio,avatar")
+          .neq("id", userId).ilike("name", `%${search}%`)
+          .order("name", { ascending: true }).limit(50),
       ]);
+      if (exactUsername.error) throw exactUsername.error;
       if (nameMatches.error) throw nameMatches.error;
       if (usernameMatches.error) throw usernameMatches.error;
       const byId = new Map();
-      [...(nameMatches.data || []), ...(usernameMatches.data || [])]
+      [...(exactUsername.data || []), ...(usernameMatches.data || []), ...(nameMatches.data || [])]
         .forEach((row) => byId.set(row.id, row));
-      const profiles = [...byId.values()].slice(0, 20);
+      const profiles = [...byId.values()]
+        .sort((left, right) => {
+          const leftUsername = String(left.username || "").toLowerCase();
+          const rightUsername = String(right.username || "").toLowerCase();
+          const leftRank = leftUsername === normalizedSearch ? 0 : leftUsername.startsWith(normalizedSearch) ? 1 : 2;
+          const rightRank = rightUsername === normalizedSearch ? 0 : rightUsername.startsWith(normalizedSearch) ? 1 : 2;
+          return leftRank - rightRank || String(left.name || "").localeCompare(String(right.name || ""));
+        })
+        .slice(0, 50);
       const { data: relations, error: friendsError } = await db.from(
         "friendships",
       ).select("friend_id").eq("user_id", userId);
@@ -3125,6 +3166,7 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
         (profiles || []).map((row) => ({
           id: row.id,
           name: row.name,
+          username: row.username,
           bio: row.bio,
           avatar: row.avatar,
           isFriend: friendIds.has(row.id),

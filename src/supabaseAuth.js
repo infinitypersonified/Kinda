@@ -42,6 +42,15 @@ export function createSupabaseAuthClient(supabase) {
             emailRedirectTo: window.location.origin,
           },
         });
+        // With email confirmations enabled, Supabase may return an obfuscated
+        // user with no identities when this email already has an account.
+        // Don't report that as a successful new signup.
+        if (!error && data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+          return {
+            data: null,
+            error: new Error("We couldn't create a new account with those details. If you already registered, log in or reset your password; otherwise check your email and try again."),
+          };
+        }
         return { data, error };
       },
     },

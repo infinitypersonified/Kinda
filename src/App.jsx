@@ -297,7 +297,7 @@ function dateTime(value) {
 }
 
 // Bump this key whenever the in-app release banner introduces a new update.
-const WHATS_NEW_VERSION = "2026-12-03-legal-center";
+const WHATS_NEW_VERSION = "2026-12-03-social-messaging";
 const PRODUCT_TOUR_VERSION = "guided-v2-interactive";
 const whatsNew = [
   [
@@ -1136,18 +1136,18 @@ function InstallCard({ variant = "banner" }) {
 }
 
 function WhatsNewBanner({ onClose, onTry }) {
-  const title = "Your privacy, more clearly explained";
-  const text = "Explore Kinda's Terms, Privacy Notice, and Community Rules. See the signup agreement and choose whether optional analytics are enabled.";
+  const title = "More ways to show up for your people";
+  const text = "Explore direct and circle chats, find friends, and see how a shared task keeps your friendship streak going.";
   return (
     <aside className="release-banner" aria-label="New in Kinda" aria-live="polite">
-      <span className="release-banner-mark" aria-hidden="true"><Shield size={20} /></span>
+      <span className="release-banner-mark" aria-hidden="true"><MessageCircle size={20} /></span>
       <div className="release-banner-copy">
         <small>NEW IN KINDA</small>
         <b>{title}</b>
         <p>{text}</p>
       </div>
       <button className="button button-primary small-button" type="button" onClick={onTry}>
-        See the demo <ArrowRight size={15} />
+        Take a tour <ArrowRight size={15} />
       </button>
       <button className="icon-quiet release-banner-close" type="button" onClick={onClose} aria-label="Dismiss update">
         <X size={16} />
@@ -1156,52 +1156,52 @@ function WhatsNewBanner({ onClose, onTry }) {
   );
 }
 
-function LegalChangesDemo({ onClose }) {
-  const [step, setStep] = useState("signup");
-  const [agreementChecked, setAgreementChecked] = useState(false);
-  const [demoAnalyticsChoice, setDemoAnalyticsChoice] = useState("undecided");
+function SocialUpdatesDemo({ onClose }) {
+  const [tab, setTab] = useState("direct");
+  const [selectedCircle, setSelectedCircle] = useState("");
+  const [query, setQuery] = useState("");
+  const [invited, setInvited] = useState(false);
+  const [checkIns, setCheckIns] = useState(4);
+  const [streakCelebrating, setStreakCelebrating] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [messages, setMessages] = useState([
+    { from: "friend", text: "How did your focus session go?" },
+    { from: "you", text: "Finished my reading task. Feeling good about it!" },
+  ]);
+  const people = ["Jennifer", "Sister Esther", "Zik"];
+  const matches = people.filter((name) => name.toLowerCase().includes(query.toLowerCase()));
+  const sendDemoMessage = (event) => {
+    event.preventDefault();
+    const content = draft.trim();
+    if (!content) return;
+    setMessages((current) => [...current, { from: "you", text: content }]);
+    setDraft("");
+  };
 
   return (
-    <Modal
-      title="See the new privacy choices"
-      subtitle="A short preview of what a new Kinda member sees. This demo does not create an account or save a consent choice."
-      onClose={onClose}
-      className="legal-demo-modal"
-    >
-      <div className="legal-demo-tabs" role="tablist" aria-label="Privacy feature demo">
-        <button type="button" role="tab" aria-selected={step === "signup"} className={step === "signup" ? "active" : ""} onClick={() => setStep("signup")}>1. Signup</button>
-        <button type="button" role="tab" aria-selected={step === "privacy"} className={step === "privacy" ? "active" : ""} onClick={() => setStep("privacy")}>2. Privacy choice</button>
+    <Modal title="A closer look at Messages & Friends" subtitle="Tap through this interactive preview. Messages and streaks are examples; nothing is sent or saved." onClose={onClose} className="social-demo-modal">
+      <div className="social-demo-tabs" role="tablist" aria-label="Social feature demo">
+        {[["direct", "Direct chat"], ["circles", "Circles"], ["friends", "Friends & streaks"]].map(([id, label]) => <button type="button" role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} onClick={() => setTab(id)} key={id}>{label}</button>)}
       </div>
-
-      {step === "signup" ? (
-        <section className="legal-demo-panel" role="tabpanel">
-          <span className="legal-demo-label">ACCOUNT SETUP PREVIEW</span>
-          <h3>Before you join</h3>
-          <p>New members can review Kinda’s Terms and Privacy Notice before agreeing.</p>
-          <label className="auth-legal-consent legal-demo-agreement">
-            <input type="checkbox" checked={agreementChecked} onChange={(event) => setAgreementChecked(event.target.checked)} />
-            <span>I agree to the <a href="/legal.html#terms" target="_blank" rel="noreferrer">Terms</a>, have read the <a href="/legal.html#privacy" target="_blank" rel="noreferrer">Privacy Notice</a>, and confirm I am at least 13. If required locally, my parent or guardian has approved my use.</span>
-          </label>
-          <button type="button" className="button button-primary full-button" disabled={!agreementChecked} onClick={() => setStep("privacy")}>{agreementChecked ? "Continue preview" : "Check to preview signup"} <ArrowRight size={15} /></button>
-          <small className="legal-demo-footnote">Preview only. No details or agreement are submitted.</small>
-        </section>
-      ) : (
-        <section className="legal-demo-panel" role="tabpanel">
-          <span className="legal-demo-label">OPTIONAL ANALYTICS</span>
-          <h3>Your choice, before tracking</h3>
-          <p>Essential storage keeps sign-in and preferences working. Optional analytics remain off unless you allow them.</p>
-          <div className={`legal-demo-choice ${demoAnalyticsChoice}`} aria-live="polite">
-            {demoAnalyticsChoice === "undecided" ? "No choice made in this demo" : demoAnalyticsChoice === "accepted" ? "Demo choice: analytics allowed" : "Demo choice: analytics rejected"}
-          </div>
-          <div className="legal-demo-actions">
-            <button type="button" className="button button-secondary small-button" aria-pressed={demoAnalyticsChoice === "rejected"} onClick={() => setDemoAnalyticsChoice("rejected")}>Reject analytics</button>
-            <button type="button" className="button button-primary small-button" aria-pressed={demoAnalyticsChoice === "accepted"} onClick={() => setDemoAnalyticsChoice("accepted")}>Allow analytics</button>
-          </div>
-          <small className="legal-demo-footnote">These buttons only change this preview. Manage your real setting in Settings → Your Data.</small>
-        </section>
-      )}
-
-      <a className="legal-demo-document-link" href="/legal.html">Read the Legal &amp; Privacy Center <ArrowRight size={14} /></a>
+      {tab === "direct" && <section className="social-demo-screen" role="tabpanel">
+        <header className="social-demo-chat-head"><span className="social-demo-avatar">J</span><span><b>Jennifer</b><small>Friend</small></span><span className="social-demo-streak"><Flame size={15} /> {checkIns} <small>day streak</small></span></header>
+        <div className="social-demo-messages" aria-live="polite">
+          <div className={`social-demo-streak-event${streakCelebrating ? " is-celebrating" : ""}`}><Flame size={16} /><span><b>{streakCelebrating ? "Streak extended! You both showed up." : "You both kept your streak!"}</b><small>One completed task each today</small></span></div>
+          {messages.map((message, index) => <p className={`social-demo-bubble ${message.from}`} key={`${index}-${message.text}`}>{message.text}</p>)}
+        </div>
+        <form className="social-demo-compose" onSubmit={sendDemoMessage}><input aria-label="Demo message" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Write a message..." /><button type="submit" className="button button-primary" aria-label="Send demo message"><Send size={17} /></button></form>
+        <button className="social-demo-task" type="button" onClick={() => { setCheckIns((value) => value + 1); setStreakCelebrating(true); window.setTimeout(() => setStreakCelebrating(false), 1400); }}><Check size={15} /> Preview a shared task and streak celebration</button>
+      </section>}
+      {tab === "circles" && <section className="social-demo-screen" role="tabpanel"><div className="social-demo-circle-layout">
+        <nav className="social-demo-circle-list" aria-label="Choose a circle"><b>Your circles</b>{["Sunday check-in", "Study buddies"].map((name) => <button type="button" className={selectedCircle === name ? "selected" : ""} onClick={() => setSelectedCircle(name)} key={name}><Users size={15} />{name}</button>)}</nav>
+        <div className="social-demo-circle-content">{selectedCircle ? <><b>{selectedCircle}</b><small>3 friends · Circle chat</small><div className="social-demo-streak-event"><MessageCircle size={16} /><span><b>Circle chat is ready</b><small>Jennifer: Finished my task for today. Anyone else?</small></span></div><p className="social-demo-bubble">Nice work! I just checked in too.</p></> : <div className="social-demo-circle-empty"><Users size={23} /><b>Choose a circle to open its chat</b><small>Your circles list appears first.</small></div>}</div>
+      </div></section>}
+      {tab === "friends" && <section className="social-demo-screen" role="tabpanel">
+        <div className="social-demo-friends-head"><span><small>YOUR PEOPLE</small><b>Friends</b></span><label><Search size={16} /><input aria-label="Search demo friends" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search friends" /></label></div>
+        <div className="social-demo-friend-list">{matches.length ? matches.map((name) => <div className="social-demo-friend" key={name}><span className="social-demo-avatar">{name[0]}</span><span><b>{name}</b><small>Friend</small></span><button type="button" className="button button-secondary small-button" onClick={() => setInvited(true)}>{invited ? "Invite sent" : "Start a streak"}</button></div>) : <p className="social-demo-no-results">No friends match that search.</p>}</div>
+        <div className="social-demo-streak-note"><Flame size={17} /><span><b>One task keeps it going</b><small>Complete any task each day. Your shared streak appears in chat and grows together.</small></span></div>
+        <small className="social-demo-footnote">Example friends and streak. This preview does not contact anyone.</small>
+      </section>}
     </Modal>
   );
 }
@@ -1530,7 +1530,7 @@ function WorkspaceApp({ authClient, client }) {
   );
   const typingSentRef = useRef(0);
   const [showWhatsNew, setShowWhatsNew] = useState(false);
-  const [showLegalDemo, setShowLegalDemo] = useState(false);
+  const [showSocialDemo, setShowSocialDemo] = useState(false);
   const [productTourStep, setProductTourStep] = useState(-1);
   const [taskTourSaving, setTaskTourSaving] = useState(false);
   const tourInitializedUserRef = useRef(null);
@@ -1882,7 +1882,27 @@ function WorkspaceApp({ authClient, client }) {
       setStreak(null);
       setActivityLoaded(false);
       setActivity([]);
-      setScreen((current) => (current === "dashboard" ? "landing" : current));
+      let returnedFromGoogle = false;
+      try {
+        const startedAt = Number(localStorage.getItem("kinda:google-auth-pending"));
+        returnedFromGoogle = startedAt > 0 && Date.now() - startedAt < 30 * 60 * 1000;
+        localStorage.removeItem("kinda:google-auth-pending");
+      } catch {
+        /* private browsing may block local storage */
+      }
+      if (returnedFromGoogle) {
+        const callbackParams = new URLSearchParams(window.location.hash.slice(1));
+        const callbackQuery = new URLSearchParams(window.location.search);
+        const callbackError = callbackParams.get("error_description") || callbackQuery.get("error_description");
+        setScreen("login");
+        setAuthError(callbackError || "Google returned without signing you in. Check that this app URL is allowed in Supabase Auth > URL Configuration, then try again.");
+        const cleanUrl = new URL(window.location.href);
+        ["code", "flow_id", "error", "error_code", "error_description"].forEach((key) => cleanUrl.searchParams.delete(key));
+        cleanUrl.hash = "";
+        window.history.replaceState({}, "", `${cleanUrl.pathname}${cleanUrl.search}`);
+      } else {
+        setScreen((current) => (current === "dashboard" ? "landing" : current));
+      }
       setLoading(false);
       return;
     }
@@ -1893,6 +1913,7 @@ function WorkspaceApp({ authClient, client }) {
       .then((value) => {
         if (!cancelled) {
           bootVerified.current = true;
+          try { localStorage.removeItem("kinda:google-auth-pending"); } catch { /* ignore */ }
           writeJson("kinda:boot", { user: value });
           setUser(value);
           setProfile(value);
@@ -2992,16 +3013,20 @@ function WorkspaceApp({ authClient, client }) {
     }
     setAuthBusy(true);
     try {
+      localStorage.setItem("kinda:google-auth-pending", String(Date.now()));
       localStorage.setItem("kinda:pending-legal-acceptance", JSON.stringify({ version: LEGAL_VERSION, acceptedAt: new Date().toISOString() }));
       const response = await authClient.signIn.social({
         provider: "google",
-        callbackURL: window.location.href,
+        // Use a stable callback URL instead of copying transient query/hash
+        // parameters that may not match Supabase's redirect allow-list.
+        callbackURL: `${window.location.origin}/`,
       });
       if (response.error)
         throw new Error(
           response.error.message || "Could not sign in with Google.",
         );
     } catch (error) {
+      localStorage.removeItem("kinda:google-auth-pending");
       localStorage.removeItem("kinda:pending-legal-acceptance");
       setAuthError(error.message || "Could not sign in with Google.");
       setAuthBusy(false);
@@ -4153,11 +4178,11 @@ function WorkspaceApp({ authClient, client }) {
               onClose={closeWhatsNew}
               onTry={() => {
                 closeWhatsNew();
-                setShowLegalDemo(true);
+                setShowSocialDemo(true);
               }}
             />
           )}
-          {showLegalDemo && <LegalChangesDemo onClose={() => setShowLegalDemo(false)} />}
+          {showSocialDemo && <SocialUpdatesDemo onClose={() => setShowSocialDemo(false)} />}
           {page === "home" && (
             <HomePage
               onDelete={removeTask}
