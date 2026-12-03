@@ -28,7 +28,7 @@ export function createSupabaseAuthClient(supabase) {
       }, []);
       const user = session?.user;
       return {
-        data: user ? { user: { ...user, name: user.user_metadata?.name || user.email || "Member" } } : null,
+        data: user ? { user: { ...user, name: user.user_metadata?.name || user.user_metadata?.full_name || user.email || "Member" } } : null,
         isPending,
       };
     },

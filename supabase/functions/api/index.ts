@@ -726,7 +726,7 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
         const { data: restoredProfile, error: restoreError } = await db.from("profiles")
           .upsert({
             id: userId,
-            name: String(user?.user_metadata?.name || "").trim(),
+            name: String(user?.user_metadata?.name || user?.user_metadata?.full_name || "").trim(),
             email: user?.email || "",
             bio: "",
             avatar: "",
@@ -737,7 +737,7 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
       }
       return response(200, {
         id: userId,
-        name: profile?.name || user?.user_metadata?.name || "Member",
+        name: profile?.name || user?.user_metadata?.name || user?.user_metadata?.full_name || "Member",
         email: user?.email,
         createdAt: user?.created_at || null,
         bio: profile?.bio || "",
@@ -3611,12 +3611,22 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
     if (method === "PATCH" && friendshipStreakRoute) {
       const membership = await friendshipStreakMember(friendshipStreakRoute[1]);
       const action = String(body.action || "");
+      if (action === "accept" && membership.status === "accepted") {
+        return response(200, { ok: true, status: "accepted" });
+      }
       if (action === "accept" && membership.status === "invited") {
-        await db.from("friendship_streak_members").update({ status: "accepted", joined_at: new Date().toISOString() })
+        const { error: acceptError } = await db.from("friendship_streak_members").update({ status: "accepted", joined_at: new Date().toISOString() })
           .eq("streak_id", friendshipStreakRoute[1]).eq("user_id", userId);
-        const { data: acceptedMembers } = await db.from("friendship_streak_members").select("user_id")
+        if (acceptError) throw acceptError;
+        const { data: acceptedMembers, error: acceptedMembersError } = await db.from("friendship_streak_members").select("user_id")
           .eq("streak_id", friendshipStreakRoute[1]).eq("status", "accepted");
-        if ((acceptedMembers || []).length === 2) await db.from("friendship_streaks").update({ status: "active", updated_at: new Date().toISOString() }).eq("id", friendshipStreakRoute[1]);
+        if (acceptedMembersError) throw acceptedMembersError;
+        if ((acceptedMembers || []).length === 2) {
+          const { error: activationError } = await db.from("friendship_streaks")
+            .update({ status: "active", updated_at: new Date().toISOString() })
+            .eq("id", friendshipStreakRoute[1]);
+          if (activationError) throw activationError;
+        }
         return response(200, { ok: true, status: "accepted" });
       }
       if (!["pause", "resume", "end"].includes(action)) fail("That streak action is not available.");

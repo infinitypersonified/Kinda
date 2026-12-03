@@ -1531,6 +1531,7 @@ function WorkspaceApp({ authClient, client }) {
   const typingSentRef = useRef(0);
   const [showWhatsNew, setShowWhatsNew] = useState(false);
   const [showSocialDemo, setShowSocialDemo] = useState(false);
+  const [showProfileSetup, setShowProfileSetup] = useState(false);
   const [productTourStep, setProductTourStep] = useState(-1);
   const [taskTourSaving, setTaskTourSaving] = useState(false);
   const tourInitializedUserRef = useRef(null);
@@ -2725,6 +2726,15 @@ function WorkspaceApp({ authClient, client }) {
     try {
       const tourKey = `kinda:product-tour:${user.id}:${PRODUCT_TOUR_VERSION}`;
       const releaseKey = `kinda:whatsnew:${user.id}`;
+      const profileSetupKey = `kinda:profile-setup-dismissed:${user.id}`;
+      const profileSetupDismissed = localStorage.getItem(profileSetupKey) === "1";
+      if (!user.username && !profileSetupDismissed) {
+        tourInitializedUserRef.current = user.id;
+        setProductTourStep(-1);
+        setShowWhatsNew(false);
+        setShowProfileSetup(true);
+        return;
+      }
       // Prefer the app profile field, but Supabase Auth's session is the
       // source of truth and is available before the updated /me function ships.
       const createdAt = Date.parse(user.createdAt || authSession?.user?.created_at || "");
@@ -2750,6 +2760,8 @@ function WorkspaceApp({ authClient, client }) {
   }, [
     user?.id,
     user?.createdAt,
+    user?.username,
+    showProfileSetup,
     authSession?.user?.created_at,
     tasksLoaded,
     groupsLoaded,
@@ -3843,6 +3855,25 @@ function WorkspaceApp({ authClient, client }) {
     }
   }
 
+  function finishProfileSetup(updated) {
+    setUser(updated);
+    setProfile(updated);
+    writeJson("kinda:boot", { user: updated });
+    setShowProfileSetup(false);
+    tourInitializedUserRef.current = null;
+    notify("Your profile is ready. People can find you by your username.");
+  }
+
+  function deferProfileSetup() {
+    try {
+      localStorage.setItem(`kinda:profile-setup-dismissed:${user?.id}`, "1");
+    } catch {
+      /* profile settings remain available if storage is blocked */
+    }
+    setShowProfileSetup(false);
+    tourInitializedUserRef.current = null;
+  }
+
   async function editMessage(message, content) {
     try {
       await api(`/messages/${message.id}`, {
@@ -4675,7 +4706,15 @@ function WorkspaceApp({ authClient, client }) {
               onDone={() => setBadgeQueue((current) => current.slice(1))}
             />
           )}
-        {showOnboardingSurvey && (
+        {showProfileSetup && user && (
+          <ProfileSetupModal
+            user={user}
+            api={api}
+            onComplete={finishProfileSetup}
+            onLater={deferProfileSetup}
+          />
+        )}
+        {showOnboardingSurvey && !showProfileSetup && productTourStep < 0 && tourInitializedUserRef.current === user?.id && (
           <OnboardingSurvey
             onSubmit={saveOnboardingSurvey}
             onSkip={() => saveOnboardingSurvey({ skipped: true })}
@@ -11750,6 +11789,49 @@ function LandingFeatureDetailPage({
 
 //#endregion Landing and product pages
 //#region Onboarding and authentication
+function ProfileSetupModal({ user, api, onComplete, onLater }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const name = String(form.get("name") || "").trim();
+    const username = String(form.get("username") || "").trim().replace(/^@/, "");
+    const bio = String(form.get("bio") || "").trim();
+    setBusy(true);
+    setError("");
+    try {
+      const updated = await api("/profile", {
+        method: "PATCH",
+        body: JSON.stringify({ name, username, bio, avatar: user.avatar || "" }),
+      });
+      onComplete(updated);
+    } catch (saveError) {
+      setError(saveError.message || "Could not save your profile. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      title="Set up your Kinda profile"
+      subtitle="Choose a unique username so friends can find you. Add a name and short bio so they know it’s you."
+      onClose={onLater}
+      className="profile-setup-modal"
+    >
+      <form className="profile-setup-form" onSubmit={submit}>
+        <label>Display name<input name="name" defaultValue={user.name || ""} required minLength={2} maxLength={60} autoComplete="name" /></label>
+        <label>Username<div className="profile-setup-username"><span>@</span><input name="username" required minLength={3} maxLength={20} pattern="[A-Za-z0-9_]{3,20}" placeholder="your_name" autoCapitalize="none" autoCorrect="off" autoComplete="username" /></div><small>3–20 letters, numbers, or underscores. Usernames are unique.</small></label>
+        <label>Short bio <span className="profile-setup-optional">Optional</span><textarea name="bio" defaultValue={user.bio || ""} maxLength={240} rows={3} placeholder="A few words about you" /></label>
+        {error && <p className="auth-error" role="alert">{error}</p>}
+        <div className="profile-setup-actions"><button type="button" className="button button-secondary" onClick={onLater} disabled={busy}>Do this later</button><button type="submit" className="button button-primary" disabled={busy}>{busy ? "Saving…" : "Save profile"}</button></div>
+      </form>
+    </Modal>
+  );
+}
+
 function OnboardingSurvey({ onSubmit, onSkip }) {
   const [reasons, setReasons] = useState([]);
   const [source, setSource] = useState("");
