@@ -187,6 +187,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .inbox-page .message-mode-tabs::before { transition: none; }
+  .inbox-page .inbox-message.pending { animation: none; }
 }
 
 @media (min-width: 781px) {
@@ -194,7 +195,7 @@
 }
 
 /* Direct-message bubbles use the active theme's palette in both color modes. */
-.inbox-page .inbox-message p {
+.inbox-page .inbox-message-text {
   border: 1px solid var(--border);
   border-radius: 16px 16px 16px 5px;
   background: var(--surface);
@@ -202,7 +203,16 @@
   overflow-wrap: anywhere;
 }
 
-.inbox-page .inbox-message.mine p {
+.inbox-page .inbox-message.pending {
+  animation: direct-message-send 180ms cubic-bezier(.2, .75, .25, 1) both;
+}
+
+@keyframes direct-message-send {
+  from { opacity: .45; transform: translateY(5px) scale(.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.inbox-page .inbox-message.mine .inbox-message-text {
   border-color: color-mix(in srgb, var(--accent-deep) 22%, transparent);
   border-radius: 16px 16px 5px 16px;
   background: var(--soft-accent);
@@ -219,6 +229,19 @@
   color: var(--muted);
   font-size: 12px;
 }
+
+.inbox-page .inbox-load-earlier {
+  align-self: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 7px 12px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.inbox-page .inbox-load-earlier:disabled { opacity: .6; cursor: wait; }
 
 .inbox-page .inbox-message-reactions button {
   border-color: var(--border);
@@ -237,9 +260,72 @@
   outline-offset: 2px;
 }
 
+.inbox-page .inbox-message-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inbox-page .inbox-message-actions {
+  display: flex;
+  gap: 4px;
+  opacity: 1;
+}
+
+.inbox-page .inbox-message-actions button {
+  border: 0;
+  border-radius: 8px;
+  padding: 4px 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.inbox-page .inbox-message-actions button:hover,
+.inbox-page .inbox-message-actions button:focus-visible {
+  background: var(--tint);
+  color: var(--accent-deep);
+  opacity: 1;
+}
+
+.inbox-page .inbox-reply-preview {
+  display: grid;
+  max-width: 100%;
+  gap: 2px;
+  margin-bottom: 5px;
+  border-left: 2px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+  padding: 5px 8px;
+  background: var(--tint);
+  color: var(--muted);
+  text-align: left;
+}
+
+.inbox-page .inbox-reply-preview b { color: var(--accent-deep); font-size: 11px; }
+.inbox-page .inbox-reply-preview span { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+
+.inbox-page .inbox-compose-context {
+  position: relative;
+  order: -1;
+  width: 100%;
+  flex: 0 0 100%;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+  padding: 6px 72px 6px 10px;
+  background: var(--tint);
+  color: var(--text);
+}
+
+.inbox-page .inbox-compose-context span { display: block; color: var(--accent-deep); font-size: 11px; font-weight: 700; }
+.inbox-page .inbox-compose-context p { overflow: hidden; margin: 2px 0 0; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-page .inbox-compose-context button { position: absolute; top: 50%; right: 9px; transform: translateY(-50%); border: 0; background: transparent; color: var(--muted); font-size: 11px; }
+.inbox-page .inbox-composer { flex-wrap: wrap; }
+
 /* Unicode emoji fall back to each device's bundled emoji font. */
 .emoji-picker,
-.inbox-message p,
+  .inbox-message-text,
 .message-bubble p {
   font-family: "DM Sans", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Android Emoji", sans-serif;
 }

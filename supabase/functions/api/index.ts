@@ -3395,7 +3395,7 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
             .eq("user_id", userId).in("conversation_id", conversationIds)
           : Promise.resolve({ data: [], error: null }),
         Promise.all(conversationRows.map((conversation) =>
-          db.from("direct_messages").select("content,sender_id,created_at,deleted_at,message_type,streak_id")
+          db.from("direct_messages").select("id,content,sender_id,created_at,deleted_at,edited_at,message_type,streak_id")
             .eq("conversation_id", conversation.id).order("created_at", { ascending: false }).limit(1).maybeSingle()
         )),
       ]);
@@ -3417,11 +3417,14 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
           unread: Boolean(message && message.sender_id !== userId &&
             (!read?.read_at || Date.parse(message.created_at) > Date.parse(read.read_at))),
           lastMessage: message ? {
+            id: message.id,
             content: message.deleted_at ? "Message deleted" : message.content,
             senderId: message.sender_id,
             createdAt: message.created_at,
             type: message.message_type || "user",
             streakId: message.streak_id || null,
+            edited: Boolean(message.edited_at),
+            deleted: Boolean(message.deleted_at),
           } : null,
           person: profile || { id: otherId, name: "Kinda member", username: "", avatar: "" },
         };
@@ -3451,9 +3454,21 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
         db.from("direct_conversations")
           .select("id,participant_one,participant_two")
           .eq("id", conversationId).maybeSingle(),
-        db.from("direct_messages")
-        .select("id,conversation_id,sender_id,content,reply_to,edited_at,deleted_at,created_at,message_type,streak_id")
-          .eq("conversation_id", conversationId).order("created_at", { ascending: false }).limit(100),
+        (() => {
+          const pageSize = Math.min(50, Math.max(1, Number.parseInt(String(query.limit || 40), 10) || 40));
+          const before = String(query.before || "");
+          const beforeId = String(query.beforeId || "");
+          const validBefore = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(before) && Number.isFinite(Date.parse(before));
+          let messageQuery = db.from("direct_messages")
+            .select("id,conversation_id,sender_id,content,reply_to,edited_at,deleted_at,created_at,message_type,streak_id")
+            .eq("conversation_id", conversationId);
+          if (validBefore && beforeId && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(beforeId)) {
+            messageQuery = messageQuery.or(`created_at.lt.${before},and(created_at.eq.${before},id.lt.${beforeId})`);
+          } else if (validBefore) {
+            messageQuery = messageQuery.lt("created_at", before);
+          }
+          return messageQuery.order("created_at", { ascending: false }).order("id", { ascending: false }).limit(pageSize);
+        })(),
       ]);
       if (conversationResult.error) throw conversationResult.error;
       if (messagesResult.error) throw messagesResult.error;
@@ -3488,21 +3503,34 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
         list.push(reaction);
         reactionsByMessage.set(reaction.message_id, list);
       }
-      return response(200, newestFirst.reverse().map((message) => ({
+      const chronological = newestFirst.reverse();
+      const messageById = new Map(chronological.map((message) => [message.id, message]));
+      return response(200, chronological.map((message) => {
+        const repliedMessage = message.reply_to ? messageById.get(message.reply_to) : null;
+        return ({
         id: message.id,
         conversationId: message.conversation_id,
         senderId: message.sender_id,
         senderName: profileById.get(message.sender_id)?.name || "Member",
         senderAvatar: profileById.get(message.sender_id)?.avatar || "",
         content: message.deleted_at ? "Message deleted" : message.content,
-        replyTo: message.reply_to,
+        replyTo: repliedMessage ? {
+          id: repliedMessage.id,
+          senderName: profileById.get(repliedMessage.sender_id)?.name || "Member",
+          content: repliedMessage.deleted_at ? "Message deleted" : repliedMessage.content,
+        } : message.reply_to ? {
+          id: message.reply_to,
+          senderName: "Earlier message",
+          content: "This message is outside the loaded history.",
+        } : null,
         edited: Boolean(message.edited_at),
         deleted: Boolean(message.deleted_at),
         type: message.message_type || "user",
         streakId: message.streak_id || null,
         reactions: reactionsByMessage.get(message.id) || [],
         createdAt: message.created_at,
-      })));
+        });
+      }));
     }
 
     if (method === "POST" && directMessagesRoute) {

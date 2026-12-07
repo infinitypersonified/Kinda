@@ -1665,6 +1665,21 @@ button.ch-card {
   gap: 22px;
 }
 
+.friend-profile-loading .skeleton-avatar {
+  display: block;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+}
+
+.friend-profile-page .friend-profile-actions {
+  margin: 15px 0 0;
+}
+
+.friend-profile-page .profile-shared {
+  min-width: 0;
+}
+
 .profile-hero {
   position: relative;
   display: grid;

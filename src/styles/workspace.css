@@ -249,6 +249,29 @@
   flex: 1;
 }
 
+.slow-network-status {
+  position: sticky;
+  z-index: 30;
+  top: 0;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--soft-accent);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+  text-align: center;
+  animation: slow-network-appear 160ms ease-out both;
+}
+
+@keyframes slow-network-appear {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slow-network-status { animation: none; }
+}
+
 .mobile-topbar,
 .drawer-backdrop {
   display: none;
