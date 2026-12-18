@@ -822,16 +822,29 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
         if (baseDate && date < baseDate) return virtualDays.has(date);
         const item = perDay.get(date);
         return Boolean(
-          item && item.total > 0 && item.done * 100 >= item.total * 50,
+          item &&
+            item.total >= 2 &&
+            item.done >= Math.max(2, Math.ceil(item.total * 0.5)),
         );
       };
       const today = localDayKey(now);
       const todayDate = new Date(`${today}T00:00:00Z`);
       const mondayOffset = (todayDate.getUTCDay() + 6) % 7;
       const monday = new Date(todayDate.getTime() - mondayOffset * dayMs);
+      const mondayKey = monday.toISOString().slice(0, 10);
+      const { data: confirmedWeekLogs, error: confirmedWeekLogsError } =
+        await db.from("streak_log").select("day").eq("user_id", userId)
+          .eq("qualified", true).gte("day", mondayKey).lt("day", today);
+      if (confirmedWeekLogsError) throw confirmedWeekLogsError;
+      const confirmedWeekDays = new Set(
+        (confirmedWeekLogs || []).map((row) => String(row.day)),
+      );
       const qualifiedWeekDays = Array.from({ length: 7 }, (_, index) =>
         new Date(monday.getTime() + index * dayMs).toISOString().slice(0, 10)
-      ).filter((date) => date <= today && qualifies(date)).length;
+      ).filter((date) =>
+        date <= today &&
+        (qualifies(date) || confirmedWeekDays.has(date))
+      ).length;
 
       const [
         completedCountResult,
@@ -4832,7 +4845,9 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
         if (baseDate && key < baseDate) return virtualDays.has(key);
         const item = perDay.get(key);
         return Boolean(
-          item && item.total > 0 && item.done * 100 >= item.total * 50,
+          item &&
+            item.total >= 2 &&
+            item.done >= Math.max(2, Math.ceil(item.total * 0.5)),
         );
       };
       const today = dayKey(now);
@@ -4872,7 +4887,7 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
       // 12-task denominator for a day that now has 11 actual tasks.
       const snapshotTotal = Math.max(
         Math.min(loggedSnapshotTotal, todayTotal),
-        Math.min(1, todayTotal),
+        Math.min(2, todayTotal),
       );
       const todayStat = {
         total: goalSnapshot ? snapshotTotal : todayTotal,
@@ -4882,7 +4897,8 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
       };
       const todayQualified = baseDate && today < baseDate
         ? qualifies(today)
-        : todayStat.total > 0 && todayStat.done * 100 >= todayStat.total * 50;
+        : todayStat.total >= 2 &&
+          todayStat.done >= Math.max(2, Math.ceil(todayStat.total * 0.5));
       const confirmedDays = new Set(
         (streakLogs || [])
           .filter((row: ApiRow) => row.qualified && String(row.day) < today &&
@@ -4962,22 +4978,22 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
           }).limit(1).maybeSingle();
           let reason: string | null = null;
           if (!todayQualified) {
-            reason = todayStat.total < 1
-              ? `${today}: no tasks planned (needs 1)`
+            reason = todayStat.total < 2
+              ? `${today}: ${todayStat.done} of ${todayStat.total} done (needs at least 2 planned and completed)`
               : `${today}: ${todayStat.done} of ${todayStat.total} done (${Math.round(
                 (todayStat.done / todayStat.total) * 100,
-              )}%, needs 50%)`;
+              )}%, needs 2 completed and at least 50%)`;
             const moved = movedAway.get(today) || 0;
             if (moved) reason += `; ${moved} moved to another day`;
           } else if (prev && current < prev.streak_current) {
             const failKey = addDayKey(today, -(todayQualified ? current : current + 1));
             const stat = perDay.get(failKey) || { total: 0, done: 0 };
             const moved = movedAway.get(failKey) || 0;
-            reason = stat.total < 1
-              ? `${failKey}: no tasks planned (needs 1)`
+            reason = stat.total < 2
+              ? `${failKey}: ${stat.done} of ${stat.total} done (needs at least 2 planned and completed)`
               : `${failKey}: ${stat.done} of ${stat.total} done (${
                 Math.round((stat.done / stat.total) * 100)
-              }%, needs 50%)`;
+              }%, needs 2 completed and at least 50%)`;
             if (moved) reason += `; ${moved} moved to another day`;
           }
           await db.from("streak_log").upsert({
@@ -5001,9 +5017,10 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
       } catch (_error) {
         // Monitoring must never break the streak itself.
       }
-      const needed = todayStat.total === 0
-        ? 1
-        : Math.max(0, Math.ceil(todayStat.total * 0.5) - todayStat.done);
+      const needed = Math.max(
+        0,
+        Math.max(2, Math.ceil(todayStat.total * 0.5)) - todayStat.done,
+      );
       return response(200, {
         current,
         best,
@@ -5012,7 +5029,7 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
         todayDone: todayStat.done,
         needed,
         percent: 50,
-        minTasks: 1,
+        minTasks: 2,
         week,
       });
     }

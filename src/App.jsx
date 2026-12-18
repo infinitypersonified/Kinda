@@ -322,8 +322,8 @@ const whatsNew = [
   ],
   [
     "🔥",
-    "Streaks need 1 task + 50%",
-    "Plan at least 1 task and finish at least 50% of your tasks for the day to count.",
+    "Streaks need 2 completed tasks",
+    "Complete at least 2 tasks each day. If you plan more than 2, complete at least half for the day to count.",
   ],
   [
     "😊",
@@ -2484,7 +2484,7 @@ function WorkspaceApp({ authClient, client }) {
       0,
       Number(streak.needed) ||
         Math.max(
-          (Number(streak.minTasks) || 1) - totalCount,
+          (Number(streak.minTasks) || 2) - totalCount,
           Math.ceil(totalCount * ((Number(streak.percent) || 50) / 100)) - doneCount,
         ),
     );
@@ -2500,7 +2500,7 @@ function WorkspaceApp({ authClient, client }) {
           done: doneCount,
           total: totalCount,
           needed,
-          minTasks: Number(streak.minTasks) || 1,
+          minTasks: Number(streak.minTasks) || 2,
           doneToday: Boolean(streak.doneToday),
           signedIn: true,
           date: todayKey,
@@ -5430,11 +5430,11 @@ function HelpTip({ title, children }) {
 const HELP_ITEMS = [
   [
     "What counts for my streak?",
-    "A day counts when you plan at least 1 task and finish at least 50% of your tasks. Today can still be saved until the day ends.",
+    "A day counts when you complete at least 2 tasks. If you plan more than 2, complete at least half. Today can still be saved until the day ends.",
   ],
   [
     "Why did my streak end?",
-    "A past day had no tasks or you finished less than 50% of them. Start again today and the count builds back up.",
+    "A past day had fewer than 2 completed tasks, or you completed less than half of 3 or more planned tasks. Start again today and the count builds back up.",
   ],
   [
     "What does moved mean?",
@@ -5481,14 +5481,17 @@ function HelpSection() {
 
 function StreakLine({ streak, done, total, onShare }) {
   const threshold = Number(streak.percent) || 50;
-  const minTasks = Number(streak.minTasks) || 1;
+  const minTasks = Number(streak.minTasks) || 2;
   const current = Number(streak.current) || 0;
-  const reached = total >= minTasks && done * 100 >= total * threshold;
-  const needed = total
-    ? Math.max(0, Math.ceil((total * threshold) / 100) - done)
-    : 0;
+  const reached = total >= minTasks &&
+    done >= Math.max(minTasks, Math.ceil((total * threshold) / 100));
+  const needed = Math.max(
+    0,
+    Math.max(minTasks, Math.ceil((total * threshold) / 100)) - done,
+  );
   const atRisk = !reached && current > 0 && new Date().getHours() >= 18;
-  const lost = current === 0 && Number(streak.best) > 0 && done === 0;
+  const lost = current === 0 && Number(streak.best) > 0 &&
+    done === 0 && total >= minTasks;
   let mood = "happy";
   if (reached) mood = "proud";
   else if (atRisk) mood = "sleepy";
@@ -5501,8 +5504,12 @@ function StreakLine({ streak, done, total, onShare }) {
     message = "A fresh start today.";
   else if (reached)
     message = "Today’s goal reached.";
+  else if (atRisk && total < minTasks && done >= total)
+    message = `Add and complete ${minTasks - total} more task${minTasks - total === 1 ? "" : "s"} to keep your ${current}-day streak.`;
   else if (total < minTasks)
-    message = `Add and finish ${minTasks - total} task to reach today’s goal.`;
+    message = `Plan at least ${minTasks} tasks and complete them to reach today’s goal.`;
+  else if (atRisk)
+    message = `${needed} more to keep your ${current}-day streak.`;
   else if (done === 0)
     message = "Start with one small task.";
   else if (needed === 1)
@@ -5517,8 +5524,8 @@ function StreakLine({ streak, done, total, onShare }) {
       <b>{current > 0 ? `${current}-day streak` : "Start a streak"}</b>
       <HelpTip title="How streaks work">
         <span>
-          A day counts when you plan at least {minTasks} task and finish at
-          least {threshold}% of your tasks. Today stays open until the day ends.
+          Complete at least {minTasks} tasks. If you plan more than {minTasks},
+          complete at least {threshold}%. Today stays open until the day ends.
         </span>
       </HelpTip>
       <span role="status">{message}</span>
@@ -10692,8 +10699,8 @@ function InviteScreen({ invitation, error, onSignup, onLogin, onHome }) {
               <span className="feature-label">YOUR OWN PACE</span>
               <h3>Keep a rhythm, not a streak of perfection.</h3>
               <p>
-                Finish at least half of your planned tasks to keep your streak going. Miss a
-                day? Start again kindly.
+                Complete 2 tasks to keep your streak going. If you plan more,
+                finish at least half. Miss a day? Start again kindly.
               </p>
             </div>
             <div className="feature-art streak-art">
@@ -10742,7 +10749,7 @@ function InviteScreen({ invitation, error, onSignup, onLogin, onHome }) {
                 </div>
                 <div className="streak-progress-copy">
                   <span>Today’s progress</span>
-                  <b>50% of tasks</b>
+                  <b>2 tasks + half if 3+</b>
                 </div>
                 <div className="streak-progress">
                   <i />
@@ -10817,7 +10824,7 @@ function Landing({ onStart, onLogin }) {
     ],
     streak: [
       "Streaks",
-      "A day counts when you plan at least 1 task and finish at least 50% of your tasks. It resets when you miss the goal.",
+      "Complete at least 2 tasks each day. If you plan more than 2, complete at least half. The streak resets when you miss the goal.",
       "A clear daily goal, without pretending a missed day counts.",
     ],
   };
@@ -11597,8 +11604,8 @@ function Landing({ onStart, onLogin }) {
               <span className="feature-label">YOUR OWN PACE</span>
               <h3>Keep a rhythm, not a streak of perfection.</h3>
               <p>
-                Finish at least half of your planned tasks to keep your streak going. Miss a
-                day? Start again kindly.
+                Complete 2 tasks to keep your streak going. If you plan more,
+                finish at least half. Miss a day? Start again kindly.
               </p>
             </div>
             <div className="feature-art">
@@ -11647,7 +11654,7 @@ function Landing({ onStart, onLogin }) {
                 </div>
                 <div className="streak-progress-copy">
                   <span>Today’s progress</span>
-                  <b>50% of tasks</b>
+                  <b>2 tasks + half if 3+</b>
                 </div>
                 <div className="streak-progress">
                   <i />
@@ -11676,8 +11683,8 @@ function Landing({ onStart, onLogin }) {
             </span>
             <b>Tasks that bend with your day</b>
             <small>
-              Focus, Telegram reminders, and a 50% streak goal that doesn’t ask for
-              perfect.
+              Focus, Telegram reminders, and a flexible streak goal: complete 2
+              tasks, then at least half if you plan more.
             </small>
           </article>
           <article>
@@ -11938,7 +11945,7 @@ function LandingAppReel({ scene, onSetScene, onOpenFeature }) {
         onPage={noop}
         onCircle={() => onOpenFeature("circles")}
         onCreateCircle={noop}
-        streak={{ current: 5, best: 5, percent: 50, minTasks: 1 }}
+        streak={{ current: 5, best: 5, percent: 50, minTasks: 2 }}
         loaded
         onShareStreak={noop}
       />
@@ -12130,7 +12137,7 @@ function LandingFeatureDetailPage({
     ],
     streak: [
       "Streaks",
-      "Plan at least 1 task and complete at least 50% of that day's tasks to continue your streak. Miss the goal and it resets.",
+      "Complete at least 2 tasks to continue your streak. If you plan more than 2, complete at least half. Miss the goal and it resets.",
     ],
   }[feature];
   const preview =
@@ -12200,7 +12207,7 @@ function LandingFeatureDetailPage({
           description="A steady rhythm, built one day at a time."
         />
         <StreakLine
-          streak={{ current: 5, percent: 50, minTasks: 1 }}
+          streak={{ current: 5, percent: 50, minTasks: 2 }}
           done={2}
           total={3}
           onShare={noop}
@@ -12209,7 +12216,7 @@ function LandingFeatureDetailPage({
           <span style={{ width: "67%" }} />
         </div>
         <p>
-          Complete at least half of your planned tasks to keep this streak going.
+          Complete at least 2 tasks, and at least half if you plan more than 2, to keep this streak going.
         </p>
       </section>
     );

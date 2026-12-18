@@ -434,12 +434,22 @@ function buildCoachReply(rawQuestion, tasks, today, week, streak, goalProfile) {
     const todayTasks = tasks.filter((task) => task.dueDate === today);
     const done = todayTasks.filter((task) => task.done).length;
     const total = todayTasks.length;
-    const needed = total === 0 ? 1 : Math.max(0, Math.ceil(total * 0.5) - done);
+    const needed = Math.max(0, Math.max(2, Math.ceil(total * 0.5)) - done);
+    const belowMinimum = total < 2;
+    const unfinishedPlanned = Math.max(0, total - done);
+    const tasksToAdd = 2 - total;
+    const goalGuidance = belowMinimum
+      ? unfinishedPlanned
+        ? `Finish ${unfinishedPlanned} planned task and add and complete ${tasksToAdd} more.`
+        : `Add and complete ${tasksToAdd} more task${tasksToAdd === 1 ? "" : "s"}.`
+      : needed
+        ? `Kinda’s streak goal needs ${needed} more task${needed === 1 ? "" : "s"} completed.`
+        : "Today’s task goal is met.";
     return {
       category: "focus",
       text: streak?.doneToday
         ? `You’ve met today’s goal: ${done} of ${total} tasks due today are complete.`
-        : `You’ve completed ${done} of ${total} tasks due today. ${total === 0 ? "Add and complete a task to start today’s streak goal." : needed ? `Kinda’s streak goal needs ${needed} more task${needed === 1 ? "" : "s"} completed.` : "Today’s task goal is met."}`,
+        : `You’ve completed ${done} of ${total} tasks due today. ${goalGuidance}`,
       evidence: `${done} complete · ${total} due today`,
     };
   }
