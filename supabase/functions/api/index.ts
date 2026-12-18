@@ -211,6 +211,7 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
         kind?: string;
         nudgeId?: string;
         senderName?: string;
+        challengeId?: string;
       },
     ) => {
       const publicKey = Deno.env.get("VAPID_PUBLIC_KEY");
@@ -821,7 +822,7 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
         if (baseDate && date < baseDate) return virtualDays.has(date);
         const item = perDay.get(date);
         return Boolean(
-          item && item.total >= 5 && item.done * 100 >= item.total * 80,
+          item && item.total > 0 && item.done * 100 >= item.total * 50,
         );
       };
       const today = localDayKey(now);
@@ -994,22 +995,21 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
         const challengeTasks: ApiRow[] = [];
         for (let from = 0;; from += 1000) {
           const { data: page, error } = await db.from("tasks").select(
-            "challenge_id,due_date,title,done",
+            "challenge_id,due_date,done",
           ).eq("user_id", userId).in("challenge_id", challengeIds)
             .order("id", { ascending: true }).range(from, from + 999);
           if (error) throw error;
           challengeTasks.push(...(page || []));
           if (!page || page.length < 1000 || from >= 49000) break;
         }
-        const completedByChallengeDay = new Map<string, Map<string, number>>();
+        const completedByChallengeDay = new Map<string, number>();
         for (const task of challengeTasks) {
           if (!task.done) continue;
           const dayKey = `${task.challenge_id}:${task.due_date}`;
-          const title = String(task.title);
-          const counts = completedByChallengeDay.get(dayKey) ||
-            new Map<string, number>();
-          counts.set(title, (counts.get(title) || 0) + 1);
-          completedByChallengeDay.set(dayKey, counts);
+          completedByChallengeDay.set(
+            dayKey,
+            (completedByChallengeDay.get(dayKey) || 0) + 1,
+          );
         }
         for (const challenge of challenges || []) {
           const membership = memberships.find((row) =>
@@ -1035,15 +1035,10 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
           for (let day = firstDay; day < days; day++) {
             const dueDate = new Date(startTime + day * dayMs)
               .toISOString().slice(0, 10);
-            const completedTitleCounts = new Map(
-              completedByChallengeDay.get(`${challenge.id}:${dueDate}`) || [],
+            const dailyCompleted = Math.min(
+              titles.length,
+              completedByChallengeDay.get(`${challenge.id}:${dueDate}`) || 0,
             );
-            const dailyCompleted = titles.reduce((count, title) => {
-              const remaining = completedTitleCounts.get(title) || 0;
-              if (!remaining) return count;
-              completedTitleCounts.set(title, remaining - 1);
-              return count + 1;
-            }, 0);
             requiredTasks += titles.length;
             completedChallengeTasks += dailyCompleted;
             if (dailyCompleted < titles.length) completedEveryDay = false;
@@ -1864,13 +1859,121 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
               timer_started_at: null,
             }).eq("id", task.id).select(TASK_COLUMNS).single();
           if (updateError) throw updateError;
+          let challengeCompleted = false;
+          let challengeTitle = "";
+          if (done && !task.done && task.challenge_id) {
+            const [{ data: challenge, error: challengeError }, {
+              data: membership,
+              error: membershipError,
+            }] = await Promise.all([
+              db.from("challenges").select(
+                "id,title,starts_on,days,daily_tasks",
+              ).eq("id", task.challenge_id).maybeSingle(),
+              db.from("challenge_members").select(
+                "joined_at,completed_at",
+              ).eq("challenge_id", task.challenge_id).eq(
+                "user_id",
+                userId,
+              ).maybeSingle(),
+            ]);
+            if (challengeError) throw challengeError;
+            if (membershipError) throw membershipError;
+            const dailyTasks = Array.isArray(challenge?.daily_tasks)
+              ? challenge.daily_tasks as string[]
+              : [];
+            const challengeDays = Number(challenge?.days);
+            if (
+              challenge &&
+              membership &&
+              !membership.completed_at &&
+              dailyTasks.length &&
+              challengeDays > 0
+            ) {
+              const dayMs = 86400000;
+              const localDay = (timestamp: number) =>
+                new Date(timestamp - completionTzOffset * 60000)
+                  .toISOString().slice(0, 10);
+              const startsAt = Date.parse(`${challenge.starts_on}T00:00:00Z`);
+              const joinedAt = Date.parse(`${localDay(Date.parse(membership.joined_at))}T00:00:00Z`);
+              const firstDay = Math.max(
+                0,
+                Math.ceil((joinedAt - startsAt) / dayMs),
+              );
+              if (firstDay < challengeDays) {
+                const firstDate = new Date(startsAt + firstDay * dayMs)
+                  .toISOString().slice(0, 10);
+                const afterLastDate = new Date(startsAt + challengeDays * dayMs)
+                  .toISOString().slice(0, 10);
+                const { data: challengeTasks, error: challengeTasksError } =
+                  await db.from("tasks").select("due_date,done").eq(
+                    "user_id",
+                    userId,
+                  ).eq("challenge_id", task.challenge_id)
+                    .gte("due_date", firstDate).lt("due_date", afterLastDate);
+                if (challengeTasksError) throw challengeTasksError;
+                const completedByDay = new Map<string, number>();
+                for (const challengeTask of challengeTasks || []) {
+                  if (challengeTask.done) {
+                    const dueDate = String(challengeTask.due_date);
+                    completedByDay.set(
+                      dueDate,
+                      (completedByDay.get(dueDate) || 0) + 1,
+                    );
+                  }
+                }
+                challengeCompleted = Array.from(
+                  { length: challengeDays - firstDay },
+                  (_, index) => {
+                    const dueDate = new Date(startsAt + (firstDay + index) * dayMs)
+                      .toISOString().slice(0, 10);
+                    return (completedByDay.get(dueDate) || 0) >= dailyTasks.length;
+                  },
+                ).every(Boolean);
+                if (challengeCompleted) {
+                  const { data: completion, error: completionError } = await db
+                    .from("challenge_members").update({
+                      completed_at: new Date(now).toISOString(),
+                    }).eq("challenge_id", task.challenge_id).eq(
+                      "user_id",
+                      userId,
+                    ).is("completed_at", null).select("completed_at")
+                    .maybeSingle();
+                  if (completionError) throw completionError;
+                  challengeCompleted = Boolean(completion);
+                  challengeTitle = String(challenge.title);
+                  if (challengeCompleted) {
+                    runInBackground((async () => {
+                      const { data: preferences, error: preferencesError } =
+                        await db.from("notification_preferences").select(
+                          "challenge_completions",
+                        ).eq("user_id", userId).maybeSingle();
+                      if (preferencesError) throw preferencesError;
+                      if (preferences?.challenge_completions === false) return;
+                      await notifyPush([userId], {
+                        title: "Challenge complete",
+                        body: `${challenge.title}: you completed every daily task.`,
+                        tag: `challenge-complete-${challenge.id}`,
+                        kind: "challenge-complete",
+                        challengeId: String(challenge.id),
+                      });
+                    })());
+                  }
+                }
+              }
+            }
+          }
           if (done && !task.done) {
             const { error: activityError } = await db.from("activities").insert(
               { user_id: userId, task_id: task.id, type: "completed" },
             );
             if (activityError) throw activityError;
           }
-          return response(200, await taskWithGroups(updated));
+          return response(200, {
+            ...await taskWithGroups(updated),
+            ...(challengeCompleted
+              ? { challengeCompleted: true, challengeTitle }
+              : {}),
+          });
         }
         return response(200, await taskWithGroups(task));
       }
@@ -2236,7 +2339,9 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
           if (status === "ended" && day > days + 7) return null;
           const [membersResult, joinedResult] = await Promise.all([
             db.from("circle_members").select("user_id").eq("circle_id", circleId),
-            db.from("challenge_members").select("user_id").eq(
+            db.from("challenge_members").select(
+              "user_id,joined_at,completed_at",
+            ).eq(
               "challenge_id",
               challenge.id,
             ),
@@ -2246,15 +2351,22 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
           const joinedIds = new Set(
             (joinedResult.data || []).map((row: ApiRow) => String(row.user_id)),
           );
+          const membershipByUser = new Map(
+            (joinedResult.data || []).map((row: ApiRow) => [
+              String(row.user_id),
+              row,
+            ]),
+          );
           const userIds = (membersResult.data || []).map((row: ApiRow) =>
             String(row.user_id)
           );
-          const loadDoneRows = async () => {
+          const perDay = (challenge.daily_tasks as string[]).length;
+          const loadChallengeRows = async () => {
             const rows: ApiRow[] = [];
             for (let from = 0;; from += 1000) {
               const { data: page, error: pageError } = await db.from("tasks")
-                .select("user_id,due_date").eq("challenge_id", challenge.id)
-                .eq("done", true).order("id", { ascending: true })
+                .select("user_id,due_date,done").eq("challenge_id", challenge.id)
+                .order("id", { ascending: true })
                 .range(from, from + 999);
               if (pageError) throw pageError;
               rows.push(...(page || []));
@@ -2275,10 +2387,10 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
             }
             return rows;
           };
-          const [profilesResult, doneRows, todayTaskRows, myRoleResult] =
+          const [profilesResult, challengeRows, todayTaskRows, myRoleResult] =
             await Promise.all([
               db.from("profiles").select("id,name,avatar").in("id", userIds),
-              loadDoneRows(),
+              loadChallengeRows(),
               loadTodayRows(),
               db.from("circle_members").select("role").eq("circle_id", circleId)
                 .eq("user_id", userId).maybeSingle(),
@@ -2294,14 +2406,68 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
             tasksByMember.set(id, rows);
           }
           const doneBy = new Map<string, number>();
+          const goalBy = new Map<string, number>();
+          const completedByChallengeDay = new Map<string, number>();
           const todayBy = new Map<string, number>();
-          for (const row of doneRows) {
+          const startTime = Date.parse(`${challenge.starts_on}T00:00:00Z`);
+          const memberStartDays = new Map<string, number>();
+          for (const id of joinedIds) {
+            const membership = membershipByUser.get(id) as ApiRow | undefined;
+            if (!membership) continue;
+            const joinedOn = new Date(
+              Date.parse(membership.joined_at) - tzOffset * 60_000,
+            ).toISOString().slice(0, 10);
+            const firstDay = Math.max(
+              0,
+              Math.min(
+                days,
+                Math.ceil(
+                  (Date.parse(`${joinedOn}T00:00:00Z`) - startTime) /
+                    86400000,
+                ),
+              ),
+            );
+            memberStartDays.set(id, firstDay);
+            goalBy.set(id, (days - firstDay) * perDay);
+          }
+          for (const row of challengeRows) {
             const id = String(row.user_id);
-            doneBy.set(id, (doneBy.get(id) || 0) + 1);
-            if (row.due_date === todayKey) todayBy.set(id, (todayBy.get(id) || 0) + 1);
+            const dueDate = String(row.due_date);
+            if (row.done) {
+              const dayKey = `${id}:${dueDate}`;
+              completedByChallengeDay.set(
+                dayKey,
+                (completedByChallengeDay.get(dayKey) || 0) + 1,
+              );
+              if (dueDate === todayKey) {
+                todayBy.set(id, (todayBy.get(id) || 0) + 1);
+              }
+            }
+          }
+          const challengeCompletedByMember = new Set<string>();
+          for (const [id, firstDay] of memberStartDays) {
+            if (firstDay >= days) continue;
+            let memberDone = 0;
+            const completedEveryDay = Array.from(
+              { length: days - firstDay },
+              (_, index) => {
+                const dueDate = new Date(
+                  startTime + (firstDay + index) * 86400000,
+                ).toISOString().slice(0, 10);
+                const dayDone = completedByChallengeDay.get(`${id}:${dueDate}`) || 0;
+                memberDone += Math.min(perDay, dayDone);
+                return dayDone >= perDay;
+              },
+            ).every(Boolean);
+            doneBy.set(id, memberDone);
+            const membership = membershipByUser.get(id) as ApiRow | undefined;
+            if (completedEveryDay || membership?.completed_at) {
+              challengeCompletedByMember.add(id);
+            }
           }
           const mine = tasksByMember.get(userId) || [];
-          const perDay = (challenge.daily_tasks as string[]).length;
+          const goal = [...goalBy.values()].reduce((sum, value) => sum + value, 0);
+          const totalDone = [...doneBy.values()].reduce((sum, value) => sum + value, 0);
           const names = new Map(
             (profiles || []).map((row: ApiRow) => [String(row.id), row]),
           );
@@ -2316,9 +2482,10 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
             status,
             dayNumber: Math.min(Math.max(day, 0), days),
             joined: joinedIds.has(userId),
+            completed: challengeCompletedByMember.has(userId),
             canDelete: challenge.created_by === userId || myRole?.role === "owner",
-            totalDone: doneRows.length,
-            goal: Math.max(joinedIds.size, 1) * days * perDay,
+            totalDone,
+            goal: Math.max(goal, 1),
             members: userIds.filter((id) => joinedIds.has(id)).map((id) => {
               const profile = names.get(id) as ApiRow | undefined;
               return {
@@ -2327,6 +2494,8 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
                 avatar: profile?.avatar || "",
                 isYou: id === userId,
                 done: doneBy.get(id) || 0,
+                goal: goalBy.get(id) || 0,
+                completed: challengeCompletedByMember.has(id),
                 todayDone: todayBy.get(id) || 0,
                 todayTasks: tasksByMember.get(id) || [],
               };
@@ -3337,14 +3506,33 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
     }
 
     if (method === "GET" && pathname === "/notification-preferences") {
-      const { data, error } = await db.from("notification_preferences").select("direct_messages,friendship_streaks,shared_goals,encouragements,activity").eq("user_id", userId).maybeSingle();
+      const { data, error } = await db.from("notification_preferences").select("direct_messages,friendship_streaks,shared_goals,encouragements,activity,challenge_completions").eq("user_id", userId).maybeSingle();
       if (error) throw error;
-      return response(200, data || { direct_messages: true, friendship_streaks: true, shared_goals: true, encouragements: true, activity: true });
+      return response(200, data || { direct_messages: true, friendship_streaks: true, shared_goals: true, encouragements: true, activity: true, challenge_completions: true });
     }
     if (method === "PATCH" && pathname === "/notification-preferences") {
-      const allowed = ["direct_messages", "friendship_streaks", "shared_goals", "encouragements", "activity"];
+      const allowed = ["direct_messages", "friendship_streaks", "shared_goals", "encouragements", "activity", "challenge_completions"];
       const values = Object.fromEntries(allowed.filter((key) => typeof body[key] === "boolean").map((key) => [key, body[key]]));
-      const { data, error } = await db.from("notification_preferences").upsert({ user_id: userId, ...values, updated_at: new Date().toISOString() }, { onConflict: "user_id" }).select("direct_messages,friendship_streaks,shared_goals,encouragements,activity").single();
+      const columns = "direct_messages,friendship_streaks,shared_goals,encouragements,activity,challenge_completions";
+      const { data: current, error: currentError } = await db.from(
+        "notification_preferences",
+      ).select(columns).eq("user_id", userId).maybeSingle();
+      if (currentError) throw currentError;
+      const defaults = {
+        direct_messages: true,
+        friendship_streaks: true,
+        shared_goals: true,
+        encouragements: true,
+        activity: true,
+        challenge_completions: true,
+      };
+      const { data, error } = await db.from("notification_preferences").upsert({
+        user_id: userId,
+        ...defaults,
+        ...(current || {}),
+        ...values,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: "user_id" }).select(columns).single();
       if (error) throw error;
       return response(200, data);
     }
@@ -4644,7 +4832,7 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
         if (baseDate && key < baseDate) return virtualDays.has(key);
         const item = perDay.get(key);
         return Boolean(
-          item && item.total >= 5 && item.done * 100 >= item.total * 80,
+          item && item.total > 0 && item.done * 100 >= item.total * 50,
         );
       };
       const today = dayKey(now);
@@ -4668,7 +4856,7 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
       const currentTodayStat = perDay.get(today) || { total: 0, done: 0 };
       // A task moved to another day remains in perDay for historical context,
       // but it is no longer part of today's scheduled task target. Exclude it
-      // from today's denominator so moving a task away cannot undo 80% progress.
+      // from today's denominator so moving a task away cannot undo streak progress.
       const todayTotal = Math.max(
         0,
         currentTodayStat.total - (movedAway.get(today) || 0),
@@ -4684,7 +4872,7 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
       // 12-task denominator for a day that now has 11 actual tasks.
       const snapshotTotal = Math.max(
         Math.min(loggedSnapshotTotal, todayTotal),
-        Math.min(5, todayTotal),
+        Math.min(1, todayTotal),
       );
       const todayStat = {
         total: goalSnapshot ? snapshotTotal : todayTotal,
@@ -4694,7 +4882,7 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
       };
       const todayQualified = baseDate && today < baseDate
         ? qualifies(today)
-        : todayStat.total >= 5 && todayStat.done * 100 >= todayStat.total * 80;
+        : todayStat.total > 0 && todayStat.done * 100 >= todayStat.total * 50;
       const confirmedDays = new Set(
         (streakLogs || [])
           .filter((row: ApiRow) => row.qualified && String(row.day) < today &&
@@ -4774,22 +4962,22 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
           }).limit(1).maybeSingle();
           let reason: string | null = null;
           if (!todayQualified) {
-            reason = todayStat.total < 5
-              ? `${today}: only ${todayStat.total} tasks planned (needs 5)`
+            reason = todayStat.total < 1
+              ? `${today}: no tasks planned (needs 1)`
               : `${today}: ${todayStat.done} of ${todayStat.total} done (${Math.round(
                 (todayStat.done / todayStat.total) * 100,
-              )}%, needs 80%)`;
+              )}%, needs 50%)`;
             const moved = movedAway.get(today) || 0;
             if (moved) reason += `; ${moved} moved to another day`;
           } else if (prev && current < prev.streak_current) {
             const failKey = addDayKey(today, -(todayQualified ? current : current + 1));
             const stat = perDay.get(failKey) || { total: 0, done: 0 };
             const moved = movedAway.get(failKey) || 0;
-            reason = stat.total < 5
-              ? `${failKey}: only ${stat.total} tasks planned (needs 5)`
+            reason = stat.total < 1
+              ? `${failKey}: no tasks planned (needs 1)`
               : `${failKey}: ${stat.done} of ${stat.total} done (${
                 Math.round((stat.done / stat.total) * 100)
-              }%, needs 80%)`;
+              }%, needs 50%)`;
             if (moved) reason += `; ${moved} moved to another day`;
           }
           await db.from("streak_log").upsert({
@@ -4813,9 +5001,9 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
       } catch (_error) {
         // Monitoring must never break the streak itself.
       }
-      const needed = todayStat.total < 5
-        ? 5 - todayStat.total
-        : Math.max(0, Math.ceil(todayStat.total * 0.8) - todayStat.done);
+      const needed = todayStat.total === 0
+        ? 1
+        : Math.max(0, Math.ceil(todayStat.total * 0.5) - todayStat.done);
       return response(200, {
         current,
         best,
@@ -4823,8 +5011,8 @@ Deno.serve({ automaticCompression: true }, async (request: Request) => {
         todayTotal: todayStat.total,
         todayDone: todayStat.done,
         needed,
-        percent: 80,
-        minTasks: 5,
+        percent: 50,
+        minTasks: 1,
         week,
       });
     }

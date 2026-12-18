@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Flame, Sparkles } from "lucide-react";
+import { Check, Flame, Sparkles, X } from "lucide-react";
 import "./kindle.css";
 import { warriorSvg } from "./kindleWarrior.js";
 import { POSES, confettiHtml, pickPose, pickStreakScene, poseHtml, streakSceneHtml, thinkingHtml } from "./kindleArt.js";
@@ -396,7 +396,31 @@ export { pickPose, pickStreakScene };
 export function KindleWarrior({ scene, title, line, onDone }) {
   useAutoDismiss(`${scene}-${title}`, onDone, KINDLE_VOICE_ANIMATION_MS);
   return (
-    <div className="kw-ov" role="dialog" aria-label={title} onClick={onDone}>
+    <div
+      className="kw-ov"
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      tabIndex={0}
+      onClick={onDone}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" || event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onDone();
+        }
+      }}
+    >
+      <button
+        type="button"
+        className="kw-close"
+        aria-label="Dismiss celebration"
+        onClick={(event) => {
+          event.stopPropagation();
+          onDone();
+        }}
+      >
+        <X size={18} />
+      </button>
       <div className="kw-ov-art">
         <Html html={warriorSvg(scene)} />
       </div>

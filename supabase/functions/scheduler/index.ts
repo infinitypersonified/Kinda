@@ -234,20 +234,13 @@ Deno.serve({ automaticCompression: true }, async (request) => {
           if (moved === today && moved !== taskDay) total++;
         }
       }
-      if (total >= 5 && done * 100 >= total * 80) continue;
+      if (total > 0 && done * 100 >= total * 50) continue;
 
-      const planNeeded = Math.max(0, 5 - total);
-      const doneNeeded = Math.max(
-        0,
-        Math.ceil(Math.max(5, total) * 0.8) - done,
-      );
+      const doneNeeded = Math.max(0, Math.ceil(total * 0.5) - done);
       const actions = [];
-      if (planNeeded) {
-        actions.push(
-          `add ${planNeeded} more ${planNeeded === 1 ? "task" : "tasks"}`,
-        );
-      }
-      if (doneNeeded) {
+      if (total === 0) {
+        actions.push("add and complete at least 1 task");
+      } else if (doneNeeded) {
         actions.push(
           `finish ${doneNeeded} ${doneNeeded === 1 ? "task" : "tasks"}`,
         );

@@ -322,8 +322,8 @@ const whatsNew = [
   ],
   [
     "🔥",
-    "Streaks need 5 tasks + 80%",
-    "Plan at least 5 tasks and finish at least 80% of them for the day to count.",
+    "Streaks need 1 task + 50%",
+    "Plan at least 1 task and finish at least 50% of your tasks for the day to count.",
   ],
   [
     "😊",
@@ -1341,42 +1341,22 @@ let toastTimeout = 0;
 //#endregion Shared helpers and UI
 //#region Workspace app and navigation
 function WorkspaceApp({ authClient, client }) {
-  const [slowNetwork, setSlowNetwork] = useState(false);
-  const pendingRequestsRef = useRef(0);
-  const slowNetworkHideRef = useRef(null);
   const api = useMemo(() => {
     const base = createSupabaseApi(client);
     return async (path, options = {}) => {
-      pendingRequestsRef.current += 1;
-      if (slowNetworkHideRef.current) {
-        window.clearTimeout(slowNetworkHideRef.current);
-        slowNetworkHideRef.current = null;
-      }
-      const slowTimer = window.setTimeout(() => setSlowNetwork(true), 650);
-      try {
-        for (let attempt = 0; ; attempt += 1) {
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          return await base(path, options);
+        } catch (error) {
+          if (!isAuthError(error) || attempt >= 3) throw error;
           try {
-            return await base(path, options);
-          } catch (error) {
-            if (!isAuthError(error) || attempt >= 3) throw error;
-            try {
-              await authClient.token();
-            } catch {
-              /* try again anyway */
-            }
-            await new Promise((resolve) =>
-              window.setTimeout(resolve, [350, 900, 1800][attempt]),
-            );
+            await authClient.token();
+          } catch {
+            /* try again anyway */
           }
-        }
-      } finally {
-        window.clearTimeout(slowTimer);
-        pendingRequestsRef.current = Math.max(0, pendingRequestsRef.current - 1);
-        if (!pendingRequestsRef.current) {
-          slowNetworkHideRef.current = window.setTimeout(() => {
-            setSlowNetwork(false);
-            slowNetworkHideRef.current = null;
-          }, 180);
+          await new Promise((resolve) =>
+            window.setTimeout(resolve, [350, 900, 1800][attempt]),
+          );
         }
       }
     };
@@ -1437,6 +1417,7 @@ function WorkspaceApp({ authClient, client }) {
   const opCounter = useRef(0);
   const taskCompletionRevision = useRef(0);
   const taskCompletionQueue = useRef(new Map());
+  const streakCelebrationDate = useRef(null);
   // Server data plus any changes that are still on their way. Pending changes are re-applied on top of every
   // live update, so a task never flickers back to its old state while a request is in flight.
   const renderTasks = useCallback(() => {
@@ -1596,6 +1577,8 @@ function WorkspaceApp({ authClient, client }) {
   const friendProfileRequestRef = useRef(0);
   const [taskDialog, setTaskDialog] = useState(null);
   const [warrior, setWarrior] = useState(null);
+  const challengeCompletionInFlight = useRef(new Set());
+  const challengeCompletionShown = useRef(new Set());
   const challengeApi = {
     get: (groupId) => api(`/groups/${groupId}/challenge?tz=${new Date().getTimezoneOffset()}`),
     create: (groupId, values) =>
@@ -1698,6 +1681,23 @@ function WorkspaceApp({ authClient, client }) {
           text: notification.body,
           duration: 7000,
           variant: "streak-risk",
+        });
+        return;
+      }
+      if (notification.kind === "challenge-complete") {
+        if (!badgeUserIdRef.current) return;
+        const challengeId = String(notification.challengeId || "");
+        if (
+          challengeId &&
+          (challengeCompletionInFlight.current.has(challengeId) ||
+            challengeCompletionShown.current.has(challengeId))
+        ) return;
+        setKindleToast({
+          key: Date.now(),
+          mood: "proud",
+          title: notification.title || "Challenge complete",
+          text: notification.body || "You completed every day of your challenge.",
+          duration: 7000,
         });
       }
     };
@@ -2484,8 +2484,8 @@ function WorkspaceApp({ authClient, client }) {
       0,
       Number(streak.needed) ||
         Math.max(
-          (Number(streak.minTasks) || 5) - totalCount,
-          Math.ceil(totalCount * ((Number(streak.percent) || 80) / 100)) - doneCount,
+          (Number(streak.minTasks) || 1) - totalCount,
+          Math.ceil(totalCount * ((Number(streak.percent) || 50) / 100)) - doneCount,
         ),
     );
     let cancelled = false;
@@ -2500,7 +2500,7 @@ function WorkspaceApp({ authClient, client }) {
           done: doneCount,
           total: totalCount,
           needed,
-          minTasks: Number(streak.minTasks) || 5,
+          minTasks: Number(streak.minTasks) || 1,
           doneToday: Boolean(streak.doneToday),
           signedIn: true,
           date: todayKey,
@@ -3269,7 +3269,7 @@ function WorkspaceApp({ authClient, client }) {
       tasks.length > 0 &&
       tasks.every((item) => item.id === task.id || item.done);
     const completesTask = action === "complete" && body.done && !task.done;
-    const finishesChallenge = Boolean(
+    const finishesChallengeDay = Boolean(
       completesTask &&
         task.challengeId &&
         !tasks.some(
@@ -3280,15 +3280,37 @@ function WorkspaceApp({ authClient, client }) {
             !other.done,
         ),
     );
+    const todayKey = localDate();
+    const shouldCelebrateStreak = Boolean(
+      completesTask &&
+      !willFinishAllTasks &&
+      streak &&
+      !streak.doneToday &&
+      streakCelebrationDate.current !== todayKey
+    );
+    let streakCelebrationScene = null;
+    let streakCelebrationStarted = false;
+    if (shouldCelebrateStreak) {
+      streakCelebrationDate.current = todayKey;
+      streakCelebrationScene = pickStreakScene(Math.max(1, previousStreak + 1));
+      setCelebrationStreak({
+        to: Math.max(1, previousStreak + 1),
+        scene: streakCelebrationScene,
+        week: streak.week || [],
+      });
+      setKindleCheer(null);
+      setCelebrationType("streak");
+      streakCelebrationStarted = true;
+    }
     if (completesTask) {
       if (willFinishAllTasks) {
         setCelebrationType("tasks");
         playKindleMoment("pump");
-      } else if (finishesChallenge) {
+      } else if (finishesChallengeDay) {
         setWarrior({
           scene: "fire",
-          title: "Day done!",
-          line: "The circle’s flame just grew.",
+          title: "Today complete!",
+          line: "You finished all of today’s challenge tasks.",
         });
         playKindleMoment("flex");
       } else {
@@ -3309,8 +3331,9 @@ function WorkspaceApp({ authClient, client }) {
 
     try {
       let updated;
-      let streakCelebrationStarted = false;
-      let streakCelebrationScene = null;
+      if (action === "complete" && body.done && task.challengeId) {
+        challengeCompletionInFlight.current.add(String(task.challengeId));
+      }
       const requestBody = action === "complete" && body.done
         ? { ...body, tzOffset: new Date().getTimezoneOffset() }
         : body;
@@ -3348,12 +3371,37 @@ function WorkspaceApp({ authClient, client }) {
           action === "complete" &&
           taskCompletionQueue.current.get(task.id) === taskActionRequest
         ) taskCompletionQueue.current.delete(task.id);
+        if (task.challengeId) {
+          challengeCompletionInFlight.current.delete(String(task.challengeId));
+        }
       }
       settleOps(opIds, updated);
       syncCircleTask(updated);
       refreshTasks().catch((error) => notify(error.message));
+      const completesFullChallenge = Boolean(updated.challengeCompleted);
+      if (completesFullChallenge) {
+        const challengeId = String(task.challengeId);
+        challengeCompletionShown.current.add(challengeId);
+        setKindleToast(null);
+        setKindleCheer(null);
+        setCelebrationType(null);
+        setWarrior({
+          scene: "fire",
+          title: "Challenge complete!",
+          line: `${updated.challengeTitle || "Your challenge"} is complete. You finished every daily task.`,
+        });
+        playKindleMoment("flex");
+      }
       const isLatestTaskCompletion = completionRevision === taskCompletionRevision.current;
-      if (action === "complete" && updated.done && isLatestTaskCompletion && !willFinishAllTasks && !streak?.doneToday) {
+      if (
+        action === "complete" &&
+        updated.done &&
+        isLatestTaskCompletion &&
+        !completesFullChallenge &&
+        !willFinishAllTasks &&
+        !streak?.doneToday &&
+        !streakCelebrationStarted
+      ) {
         streakCelebrationScene = pickStreakScene(Math.max(1, previousStreak + 1));
         setCelebrationStreak({
           to: Math.max(1, previousStreak + 1),
@@ -3372,6 +3420,7 @@ function WorkspaceApp({ authClient, client }) {
         const isLatestCompletion =
           completionRevision === taskCompletionRevision.current;
         let nextCelebration =
+          !completesFullChallenge &&
           isLatestCompletion && updated.done && willFinishAllTasks
             ? "tasks"
             : null;
@@ -3385,6 +3434,7 @@ function WorkspaceApp({ authClient, client }) {
           if (
             isCurrentStreak &&
             updated.done &&
+            !completesFullChallenge &&
             !nextCelebration &&
             nextStreak.doneToday &&
             nextStreak.current > previousStreak
@@ -3420,7 +3470,11 @@ function WorkspaceApp({ authClient, client }) {
         }
         const isLatestCompletionAfterRefresh =
           completionRevision === taskCompletionRevision.current;
-        if (isLatestCompletionAfterRefresh && nextCelebration === "leaderboard")
+        if (
+          isLatestCompletionAfterRefresh &&
+          !completesFullChallenge &&
+          nextCelebration === "leaderboard"
+        )
           setCelebrationType(nextCelebration);
         if (isLatestCompletionAfterRefresh && nextCelebration) {
           setKindleToast(null);
@@ -3453,6 +3507,10 @@ function WorkspaceApp({ authClient, client }) {
         } catch {
           // Fall through to the normal rollback when the server cannot be checked.
         }
+      }
+      if (streakCelebrationStarted && streakCelebrationDate.current === todayKey) {
+        streakCelebrationDate.current = null;
+        setCelebrationType((current) => current === "streak" ? null : current);
       }
       settleOps(opIds);
       syncCircleTask(task);
@@ -4244,7 +4302,6 @@ function WorkspaceApp({ authClient, client }) {
         />
 
         <section className="main-area">
-          {slowNetwork && <div className="slow-network-status" role="status" aria-live="polite">Still loading — your connection may be slow.</div>}
           <header className="mobile-topbar">
             <button
               className="menu-button"
@@ -5373,11 +5430,11 @@ function HelpTip({ title, children }) {
 const HELP_ITEMS = [
   [
     "What counts for my streak?",
-    "A day counts when you plan at least 5 tasks for it and finish at least 80% of them. Plan 5 and finish 4, and the day counts. Today can still be saved until the day ends.",
+    "A day counts when you plan at least 1 task and finish at least 50% of your tasks. Today can still be saved until the day ends.",
   ],
   [
     "Why did my streak end?",
-    "A past day had fewer than 5 tasks, or you finished less than 80% of them. Start again today with a full day and the count builds back up.",
+    "A past day had no tasks or you finished less than 50% of them. Start again today and the count builds back up.",
   ],
   [
     "What does moved mean?",
@@ -5423,8 +5480,8 @@ function HelpSection() {
 }
 
 function StreakLine({ streak, done, total, onShare }) {
-  const threshold = Number(streak.percent) || 80;
-  const minTasks = Number(streak.minTasks) || 5;
+  const threshold = Number(streak.percent) || 50;
+  const minTasks = Number(streak.minTasks) || 1;
   const current = Number(streak.current) || 0;
   const reached = total >= minTasks && done * 100 >= total * threshold;
   const needed = total
@@ -5445,7 +5502,7 @@ function StreakLine({ streak, done, total, onShare }) {
   else if (reached)
     message = "Today’s goal reached.";
   else if (total < minTasks)
-    message = `${minTasks - total} more planned to reach today’s goal.`;
+    message = `Add and finish ${minTasks - total} task to reach today’s goal.`;
   else if (done === 0)
     message = "Start with one small task.";
   else if (needed === 1)
@@ -5460,8 +5517,8 @@ function StreakLine({ streak, done, total, onShare }) {
       <b>{current > 0 ? `${current}-day streak` : "Start a streak"}</b>
       <HelpTip title="How streaks work">
         <span>
-          A day counts when you plan at least {minTasks} tasks and finish at
-          least {threshold}% of them. Today stays open until the day ends.
+          A day counts when you plan at least {minTasks} task and finish at
+          least {threshold}% of your tasks. Today stays open until the day ends.
         </span>
       </HelpTip>
       <span role="status">{message}</span>
@@ -9239,6 +9296,7 @@ function SettingsPage({
     shared_goals: true,
     encouragements: true,
     activity: true,
+    challenge_completions: true,
   });
   const calendarSite = import.meta.env.VITE_SUPABASE_URL?.trim().replace(
     /\/+$/,
@@ -9712,6 +9770,21 @@ function SettingsPage({
             <button className="button button-secondary small-button" type="button" role="switch" aria-checked={notificationPreferences[key]} onClick={() => toggleNotificationPreference(key)}>{notificationPreferences[key] ? "On" : "Off"}</button>
           </div>
         ))}
+        <div className="settings-row">
+          <span>
+            <b>Challenge completions</b>
+            <small>Push alert when you complete every required day in a challenge.</small>
+          </span>
+          <button
+            className="button button-secondary small-button"
+            type="button"
+            role="switch"
+            aria-checked={notificationPreferences.challenge_completions}
+            onClick={() => toggleNotificationPreference("challenge_completions")}
+          >
+            {notificationPreferences.challenge_completions ? "On" : "Off"}
+          </button>
+        </div>
       </section>
       <section className="settings-section">
         <p className="eyebrow">YOUR DATA</p>
@@ -10619,7 +10692,7 @@ function InviteScreen({ invitation, error, onSignup, onLogin, onHome }) {
               <span className="feature-label">YOUR OWN PACE</span>
               <h3>Keep a rhythm, not a streak of perfection.</h3>
               <p>
-                Plan at least 5 tasks and finish 80% to keep your streak going. Miss a
+                Finish at least half of your planned tasks to keep your streak going. Miss a
                 day? Start again kindly.
               </p>
             </div>
@@ -10669,7 +10742,7 @@ function InviteScreen({ invitation, error, onSignup, onLogin, onHome }) {
                 </div>
                 <div className="streak-progress-copy">
                   <span>Today’s progress</span>
-                  <b>5 tasks + 80%</b>
+                  <b>50% of tasks</b>
                 </div>
                 <div className="streak-progress">
                   <i />
@@ -10744,7 +10817,7 @@ function Landing({ onStart, onLogin }) {
     ],
     streak: [
       "Streaks",
-      "A day counts when you plan at least 5 tasks and finish 80% or more. It resets when you miss either threshold.",
+      "A day counts when you plan at least 1 task and finish at least 50% of your tasks. It resets when you miss the goal.",
       "A clear daily goal, without pretending a missed day counts.",
     ],
   };
@@ -10931,7 +11004,7 @@ function Landing({ onStart, onLogin }) {
                   ) : (
                     <div className="detail-preview-streak">
                       <Flame size={30} />
-                      <b>80%</b>
+                      <b>50%</b>
                       <span>of today’s planned tasks</span>
                       <div>
                         <i />
@@ -11524,7 +11597,7 @@ function Landing({ onStart, onLogin }) {
               <span className="feature-label">YOUR OWN PACE</span>
               <h3>Keep a rhythm, not a streak of perfection.</h3>
               <p>
-                Plan at least 5 tasks and finish 80% to keep your streak going. Miss a
+                Finish at least half of your planned tasks to keep your streak going. Miss a
                 day? Start again kindly.
               </p>
             </div>
@@ -11574,7 +11647,7 @@ function Landing({ onStart, onLogin }) {
                 </div>
                 <div className="streak-progress-copy">
                   <span>Today’s progress</span>
-                  <b>5 tasks + 80%</b>
+                  <b>50% of tasks</b>
                 </div>
                 <div className="streak-progress">
                   <i />
@@ -11603,7 +11676,7 @@ function Landing({ onStart, onLogin }) {
             </span>
             <b>Tasks that bend with your day</b>
             <small>
-              Focus, Telegram reminders, and an 80% streak that doesn’t ask for
+              Focus, Telegram reminders, and a 50% streak goal that doesn’t ask for
               perfect.
             </small>
           </article>
@@ -11865,7 +11938,7 @@ function LandingAppReel({ scene, onSetScene, onOpenFeature }) {
         onPage={noop}
         onCircle={() => onOpenFeature("circles")}
         onCreateCircle={noop}
-        streak={{ current: 5, best: 5, percent: 80 }}
+        streak={{ current: 5, best: 5, percent: 50, minTasks: 1 }}
         loaded
         onShareStreak={noop}
       />
@@ -12057,7 +12130,7 @@ function LandingFeatureDetailPage({
     ],
     streak: [
       "Streaks",
-      "Plan at least 5 tasks and complete at least 80% of that day's tasks to continue your streak. Miss either threshold and it resets.",
+      "Plan at least 1 task and complete at least 50% of that day's tasks to continue your streak. Miss the goal and it resets.",
     ],
   }[feature];
   const preview =
@@ -12127,7 +12200,7 @@ function LandingFeatureDetailPage({
           description="A steady rhythm, built one day at a time."
         />
         <StreakLine
-          streak={{ current: 5, percent: 80 }}
+          streak={{ current: 5, percent: 50, minTasks: 1 }}
           done={2}
           total={3}
           onShare={noop}
@@ -12136,8 +12209,7 @@ function LandingFeatureDetailPage({
           <span style={{ width: "67%" }} />
         </div>
         <p>
-          Plan 5 tasks and complete at least 4 to reach 80% and keep this streak
-          going.
+          Complete at least half of your planned tasks to keep this streak going.
         </p>
       </section>
     );

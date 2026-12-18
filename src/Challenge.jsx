@@ -23,7 +23,9 @@ export function ChallengeCard({ challenge, onOpen, onJoin, busy }) {
         <Target size={20} />
         <span>
           <b>{challenge.title}</b>
-          <small>Finished · {challenge.totalDone} tasks done together</small>
+          <small>
+            {challenge.completed ? "You completed it" : "Ended · not completed by you"} · {challenge.totalDone} of {challenge.goal} tasks
+          </small>
         </span>
         <ChevronRight size={18} />
       </button>
@@ -63,9 +65,11 @@ export function ChallengeCard({ challenge, onOpen, onJoin, busy }) {
   return (
     <button type="button" className="ch-card ch-joined" onClick={onOpen}>
       <span className="ch-head">
-        <Kindle mood="happy" size={30} />
+        <Kindle mood={challenge.completed ? "proud" : "happy"} size={30} />
         <span>
-          <small className="ch-eyebrow">ACTIVE CHALLENGE</small>
+          <small className="ch-eyebrow">
+            {challenge.completed ? "CHALLENGE COMPLETED" : "ACTIVE CHALLENGE"}
+          </small>
           <b>{challenge.title}</b>
         </span>
         <ChevronRight size={18} />
@@ -100,7 +104,11 @@ export function ChallengeScreen({ challenge, Avatar, onBack, onJoin, onLeave, on
         <div>
           <h2>{challenge.title}</h2>
           <small>
-            {ended ? "Finished" : `Day ${challenge.dayNumber} of ${challenge.days}`}
+            {challenge.completed
+              ? "Challenge completed"
+              : ended
+                ? "Challenge ended · not completed by you"
+                : `Day ${challenge.dayNumber} of ${challenge.days}`}
           </small>
         </div>
       </header>
@@ -158,7 +166,9 @@ export function ChallengeScreen({ challenge, Avatar, onBack, onJoin, onLeave, on
                   <span className="ch-member-progress" aria-label={`${progress}% of today's challenge tasks complete`}>
                     <i style={{ width: `${progress}%` }} />
                   </span>
-                  <small>Challenge {member.done} of {challenge.days * challenge.perDay}</small>
+                  <small>
+                    Challenge {member.done} of {member.goal ?? challenge.days * challenge.perDay}
+                  </small>
                   {!ended && !member.isYou && member.todayDone < challenge.perDay && pendingTask && (
                     <NudgeButton
                       className="ch-nudge"
@@ -180,7 +190,7 @@ export function ChallengeScreen({ challenge, Avatar, onBack, onJoin, onLeave, on
         </>
       )}
 
-      {challenge.joined && !ended && (
+      {challenge.joined && !ended && !challenge.completed && (
         <>
           <h3 className="ch-h">Your plan today</h3>
           <div className="ch-today">

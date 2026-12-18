@@ -434,12 +434,12 @@ function buildCoachReply(rawQuestion, tasks, today, week, streak, goalProfile) {
     const todayTasks = tasks.filter((task) => task.dueDate === today);
     const done = todayTasks.filter((task) => task.done).length;
     const total = todayTasks.length;
-    const needed = total < 5 ? 5 - total : Math.max(0, Math.ceil(total * 0.8) - done);
+    const needed = total === 0 ? 1 : Math.max(0, Math.ceil(total * 0.5) - done);
     return {
       category: "focus",
       text: streak?.doneToday
         ? `You’ve met today’s goal: ${done} of ${total} tasks due today are complete.`
-        : `You’ve completed ${done} of ${total} tasks due today. ${needed ? `Kinda’s streak goal needs ${needed} more task${needed === 1 ? "" : "s"} completed.` : "Today’s task goal is met."}`,
+        : `You’ve completed ${done} of ${total} tasks due today. ${total === 0 ? "Add and complete a task to start today’s streak goal." : needed ? `Kinda’s streak goal needs ${needed} more task${needed === 1 ? "" : "s"} completed.` : "Today’s task goal is met."}`,
       evidence: `${done} complete · ${total} due today`,
     };
   }

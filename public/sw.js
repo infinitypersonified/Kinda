@@ -71,10 +71,12 @@ async function getWidgetData() {
   const total = isToday ? Number(data.total) || 0 : 0;
   const needed = isToday
     ? Number(data.needed) || 0
-    : Number(data.minTasks) || 5;
+    : Number(data.minTasks) || 1;
   const subline = doneToday
     ? "Today’s goal is complete. Come back tomorrow."
-    : needed > 0
+    : isToday && total === 0
+      ? "Add and complete 1 task to protect your streak."
+      : needed > 0
       ? `Finish ${needed} more ${needed === 1 ? "task" : "tasks"} to protect it.`
       : "One small win is enough.";
   return {
